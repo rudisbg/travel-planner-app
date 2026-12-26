@@ -23,11 +23,9 @@ export function NotesList({ notes }: { notes: Notes }) {
 }
 
 /** Shown once after an update, with everything since the version the person had. */
-export function PatchNotes({ since, onClose }: { since: string | null; onClose: () => void }) {
-  const at = NOTES.findIndex((n) => n.version === since)
-  const news = since === null || at < 0 ? NOTES.slice(0, 1) : NOTES.slice(0, at)
+export function PatchNotes({ news, onClose }: { news: Notes[]; onClose: () => void }) {
   return (
-    <Dialog title={`What's new in ${NOTES[0]!.version}`} onClose={onClose} onSubmit={onClose} footer={<button className="plank-button" autoFocus>Got it</button>}>
+    <Dialog title={`What's new in ${news[0]!.version}`} onClose={onClose} onSubmit={onClose} footer={<button className="plank-button" autoFocus>Got it</button>}>
       <div className="field all">
         {news.map((n, i) => <div key={n.version}>{i > 0 && <h3>{n.version}</h3>}<NotesList notes={n} /></div>)}
       </div>

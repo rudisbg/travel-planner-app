@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { rangeLabel, today } from '../../shared/dates'
+import { notesSince } from '../../shared/notes'
 import type { Item, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 import { Context, type AppContext, type Place, type Tab, type Toast } from './app-context'
 import { ItemForm } from './parts/ItemForm'
-import { PatchNotes } from './parts/PatchNotes'
+import { NOTES, PatchNotes } from './parts/PatchNotes'
 import { StayForm } from './parts/StayForm'
 import { TripForm } from './parts/TripForm'
 import { Contours } from './parts/wood'
@@ -48,7 +49,8 @@ export function App() {
   // A first start has nothing to compare with, so only an updated copy shows what changed.
   const seen = data?.settings.seenVersion ?? null
   const unseen = data !== null && version !== null && seen !== version
-  const updated = unseen && (seen !== null || data.trips.length > 0)
+  const news = notesSince(NOTES, seen)
+  const updated = unseen && news.length > 0 && (seen !== null || data.trips.length > 0)
   useEffect(() => { if (unseen && !updated) void act('notesSeen') }, [act, unseen, updated])
 
   useEffect(() => {
@@ -114,7 +116,7 @@ export function App() {
 
         {form?.type === 'item' && <ItemForm {...form} onClose={() => setForm(null)} onAdded={(itemId) => setPlace((p) => (p.at === 'trip' && p.tab === 'calendar' ? { ...p, itemId } : p))} />}
         {form?.type === 'stay' && <StayForm {...form} onClose={() => setForm(null)} />}
-        {updated && <PatchNotes since={seen} onClose={() => void act('notesSeen')} />}
+        {updated && <PatchNotes news={news} onClose={() => void act('notesSeen')} />}
         {form?.type === 'trip' && <TripForm trip={form.trip} onClose={() => setForm(null)} />}
         <div role="status">
           {toast && (

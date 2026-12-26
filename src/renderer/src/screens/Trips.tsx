@@ -50,8 +50,8 @@ function TripCard({ trip, past = false }: { trip: Trip; past?: boolean }) {
   const items = data.items.filter((i) => i.tripId === trip.id)
   const nights = tripNights(trip)
   const slept = nights.filter((n) => stayOn(items, n)).length
-  const { total, perPerson } = summarise(trip, items)
-  const stays = !nights.length ? 'A day trip' : slept === nights.length ? 'Every night has a stay' : slept ? `${slept} of ${nights.length} nights have a stay` : 'No stays yet'
+  const { perPerson } = summarise(trip, items)
+  const stays = !nights.length ? 'A day trip' : slept === nights.length ? 'Every night has a stay' : slept ? `${slept} of ${nights.length} nights have a stay` : 'No stays booked yet'
   return (
     <article className={'card trip-card' + (past ? ' small' : '')}>
       <img src={coverUrl(trip.cover)} alt="" />
@@ -60,7 +60,7 @@ function TripCard({ trip, past = false }: { trip: Trip; past?: boolean }) {
         <div className="dates">{rangeLabel(trip.startDate, trip.endDate)}</div>
         <div className="facts num">
           {!past && <div>{stays}</div>}
-          <div>{total ? `${euros(total)}${past ? '' : ' so far'}${trip.people > 1 ? `, ${euros(perPerson)} per person` : ''}` : 'Nothing spent yet'}</div>
+          <div>{perPerson ? `${euros(perPerson)}${trip.people > 1 ? ' per person' : ''}${past ? '' : ' so far'}` : 'Nothing spent yet'}</div>
         </div>
       </div>
     </article>

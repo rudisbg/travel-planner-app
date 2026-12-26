@@ -2,14 +2,18 @@ import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import type { Batch, Item, ItemFields, Proposal, Settings, Snapshot, Source, Ticket, Trip, TripFields } from '../shared/types'
-import { BLANK_ITEM, ITEM_CHECKS, TRIP_CHECKS, itemProblems, tripProblems } from '../shared/validate'
+import { MAX_PLANS } from '../shared/stays'
+import type {
+  Batch, Item, ItemFields, Plan, Proposal, Removable, Settings, Snapshot, Source, Stop, StopFields, Ticket, Trip, TripFields
+} from '../shared/types'
+import { BLANK_ITEM, ITEM_CHECKS, STOP_CHECKS, TRIP_CHECKS, itemProblems, settle, stopProblems, tripProblems } from '../shared/validate'
+import { staysAndPricesPerPerson } from './migrate-2'
 
 /** A problem worth showing to the person in its own words. */
 export class UserError extends Error {}
 
 /** Each entry moves the database one version up. Never change one that has shipped; add a new one. */
-const MIGRATIONS = [
+export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `CREATE TABLE trips (
      id TEXT PRIMARY KEY, name TEXT NOT NULL, startDate TEXT NOT NULL, endDate TEXT NOT NULL,
      destinations TEXT NOT NULL, people INTEGER NOT NULL, timeZone TEXT NOT NULL, notes TEXT NOT NULL,
@@ -30,12 +34,13 @@ const MIGRATIONS = [
      id TEXT PRIMARY KEY, batchId TEXT NOT NULL REFERENCES batches(id), createdAt TEXT NOT NULL,
      action TEXT NOT NULL, target TEXT NOT NULL, targetId TEXT NOT NULL, changes TEXT NOT NULL
    ) STRICT;
-   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`
+   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
+  staysAndPricesPerPerson
 ]
 
 const DEFAULTS: Settings = {
   time24: true, textSize: 100, strongContrast: false,
-  aiFolder: null, aiShareReferences: false, backupFolder: null, lastBackup: null
+  aiFolder: null, aiShareReferences: false, backupFolder: null, lastBackup: null, seenVersion: null
 }
 const COVERS = ['preset:hills', 'preset:fjord', 'preset:lake', 'preset:larches', 'preset:fuji', 'preset:canyon', 'preset:edinburgh', 'preset:poppies']
 
@@ -45,6 +50,9 @@ const YOU: Origin = { source: 'you', batchId: null }
 
 const TRIP_KEYS = Object.keys(TRIP_CHECKS) as (keyof TripFields)[]
 const ITEM_KEYS = Object.keys(ITEM_CHECKS) as (keyof ItemFields)[]
+const STOP_KEYS = Object.keys(STOP_CHECKS) as (keyof StopFields)[]
+const TABLES: Record<Removable, string> = { trip: 'trips', item: 'items', plan: 'plans', stop: 'stops' }
+const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 const only = <K extends string>(from: Partial<Record<K, unknown>>, keys: K[]): Row =>
   Object.fromEntries(keys.filter((k) => from[k] !== undefined).map((k) => {
     const v = from[k]
@@ -68,12 +76,21 @@ export class Store {
       this.db.close()
       throw new UserError('This trip data was saved by a newer version of the app. Install the newest version to open it.')
     }
-    MIGRATIONS.slice(version).forEach((sql, i) => {
+    // Updates install by themselves, so the trips are copied before a new version changes how they are saved.
+    if (version > 0 && version < MIGRATIONS.length) this.keepCopy(version)
+    MIGRATIONS.slice(version).forEach((step, i) => {
       this.transaction(() => {
-        this.db.exec(sql)
+        if (typeof step === 'string') this.db.exec(step)
+        else step(this.db)
         this.db.exec(`PRAGMA user_version = ${version + i + 1}`)
       })
     })
+  }
+
+  private keepCopy(version: number): void {
+    const folder = join(this.folder, 'before-update')
+    mkdirSync(folder, { recursive: true })
+    this.copyDatabase(join(folder, `trips ${new Date().toISOString().replace(/[:.]/g, '-')} v${version}.db`))
   }
 
   close(): void {
@@ -85,6 +102,7 @@ export class Store {
   }
 
   transaction<T>(work: () => T): T {
+    if (this.db.isTransaction) return work()
     this.db.exec('BEGIN')
     try {
       const value = work()
@@ -124,9 +142,24 @@ export class Store {
     }
     return this.all<Omit<Item, 'booked' | 'tickets'> & { booked: number; deletedAt: null }>(
       `SELECT items.* FROM items JOIN trips ON trips.id = items.tripId
+       LEFT JOIN stops ON stops.id = items.stopId LEFT JOIN plans ON plans.id = stops.planId
        WHERE items.deletedAt IS NULL AND trips.deletedAt IS NULL
+         -- Options go away with their stop or plan. A booked stay never does.
+         AND (items.booked = 1 OR items.stopId IS NULL OR (stops.deletedAt IS NULL AND plans.deletedAt IS NULL))
        ORDER BY items.startDate IS NULL, items.startDate, items.startTime IS NULL, items.startTime, items.createdAt`
     ).map(({ deletedAt: _, ...item }) => ({ ...item, booked: Boolean(item.booked), tickets: tickets.get(item.id) ?? [] }))
+  }
+
+  plans(): Plan[] {
+    const stops = this.all<Stop>(
+      `SELECT id, planId, place, startDate, endDate, lodging,
+         (SELECT id FROM items WHERE items.id = pickedId AND items.stopId = stops.id AND items.deletedAt IS NULL) AS pickedId
+       FROM stops WHERE deletedAt IS NULL ORDER BY startDate, createdAt, rowid`
+    )
+    return this.all<Omit<Plan, 'stops'>>(
+      `SELECT plans.id, plans.tripId FROM plans JOIN trips ON trips.id = plans.tripId
+       WHERE plans.deletedAt IS NULL AND trips.deletedAt IS NULL ORDER BY plans.createdAt, plans.rowid`
+    ).map((p) => ({ ...p, stops: stops.filter((s) => s.planId === p.id) }))
   }
 
   settings(): Settings {
@@ -138,6 +171,7 @@ export class Store {
     return {
       trips: this.trips(),
       items: this.items(),
+      plans: this.plans(),
       batches: this.all<Omit<Batch, 'undone'> & { undone: number }>('SELECT * FROM batches ORDER BY createdAt DESC, rowid DESC LIMIT 50')
         .map((b) => ({ ...b, undone: Boolean(b.undone) })),
       proposals: this.proposals(),
@@ -170,6 +204,7 @@ export class Store {
     const id = randomUUID()
     const cover = COVERS[this.all<{ n: number }>('SELECT count(*) AS n FROM trips')[0]!.n % COVERS.length]!
     this.insert('trips', { id, ...only(fields, TRIP_KEYS), name: fields.name.trim(), cover, ...origin, createdAt: now, updatedAt: now })
+    this.insert('plans', { id: randomUUID(), tripId: id, createdAt: now })
     return this.trip(id)
   }
 
@@ -184,20 +219,24 @@ export class Store {
     this.update('trips', id, { deletedAt: new Date().toISOString() })
   }
 
-  addItem(tripId: string, fields: Partial<ItemFields>, origin: Origin = YOU): Item {
+  /** A stay that is not booked becomes an option in a plan: the given one, or else the first. */
+  addItem(tripId: string, fields: Partial<ItemFields>, origin: Origin = YOU, planId?: string): Item {
     this.trip(tripId)
-    const full = { ...BLANK_ITEM, ...fields }
+    const full = settle({ ...BLANK_ITEM, ...fields })
     refuse(itemProblems(full))
     const now = new Date().toISOString()
     const id = randomUUID()
     this.insert('items', { id, tripId, ...only(full, ITEM_KEYS), title: full.title.trim(), ...origin, createdAt: now, updatedAt: now })
+    this.settleStay(id, planId)
     return this.item(id)
   }
 
   changeItem(id: string, changes: Partial<ItemFields>): void {
-    const next = { ...this.item(id), ...changes }
+    const { stopId, tickets: _, ...next } = settle({ ...this.item(id), ...changes })
     refuse(itemProblems(next))
-    this.update('items', id, { ...only(changes, ITEM_KEYS), updatedAt: new Date().toISOString() })
+    this.update('items', id, { ...only(next, ITEM_KEYS), updatedAt: new Date().toISOString() })
+    if (stopId && next.kind !== 'stay') this.update('items', id, { stopId: null })
+    this.settleStay(id)
   }
 
   removeItem(id: string): void {
@@ -206,8 +245,131 @@ export class Store {
   }
 
   /** Brings back something that was just removed. */
-  restore(target: 'trip' | 'item', id: string): void {
-    this.update(target === 'trip' ? 'trips' : 'items', id, { deletedAt: null })
+  restore(target: Removable, id: string): void {
+    this.update(TABLES[target], id, { deletedAt: null })
+    if (target === 'item') this.settleStay(id)
+  }
+
+  // ---------- comparing stays ----------
+
+  /**
+   * Keeps every stay that is not booked in a stop with the same days, because
+   * that is where stays are compared. Makes the stop when there is none yet.
+   */
+  private settleStay(id: string, planId?: string): void {
+    // Its stop or plan may have been removed while the stay was booked.
+    this.db.prepare(
+      `UPDATE items SET stopId = NULL WHERE id = ? AND booked = 0 AND stopId NOT IN
+         (SELECT stops.id FROM stops JOIN plans ON plans.id = stops.planId WHERE stops.deletedAt IS NULL AND plans.deletedAt IS NULL)`
+    ).run(id)
+    const stay = this.item(id)
+    if (stay.kind !== 'stay' || stay.booked) return
+    if (!stay.startDate || !stay.endDate) {
+      this.update('items', id, { stopId: null })
+      return
+    }
+    const plans = this.plans().filter((p) => p.tripId === stay.tripId)
+    const now = plans.flatMap((p) => p.stops).find((s) => s.id === stay.stopId)
+    const plan = plans.find((p) => p.id === (planId ?? now?.planId)) ?? plans[0]
+    const fits = (s: Stop): boolean =>
+      s.startDate === stay.startDate && s.endDate === stay.endDate && (!s.place.trim() || !stay.place.trim() || same(s.place, stay.place))
+    const stop = (now && fits(now) ? now : plan?.stops.find(fits)) ?? null
+    const stopId = stop?.id ?? this.insertStop(plan?.id ?? this.insertPlan(stay.tripId), {
+      place: stay.place, startDate: stay.startDate, endDate: stay.endDate, lodging: now?.lodging ?? 'room'
+    }, stay.batchId)
+    if (stop && !stop.place.trim() && stay.place.trim()) this.update('stops', stop.id, { place: stay.place })
+    this.update('items', id, { stopId, place: stay.place.trim() ? stay.place : (stop?.place ?? '') })
+  }
+
+  private insertPlan(tripId: string): string {
+    const id = randomUUID()
+    this.insert('plans', { id, tripId, createdAt: new Date().toISOString() })
+    return id
+  }
+
+  private insertStop(planId: string, fields: StopFields, batchId: string | null = null): string {
+    refuse(stopProblems(fields))
+    const id = randomUUID()
+    this.insert('stops', { id, planId, ...only(fields, STOP_KEYS), batchId, createdAt: new Date().toISOString() })
+    return id
+  }
+
+  private stop(id: string): Stop {
+    const found = this.plans().flatMap((p) => p.stops).find((s) => s.id === id)
+    if (!found) throw new UserError('That stop is no longer in the plan.')
+    return found
+  }
+
+  /** Starts an empty plan, or a copy of another. Booked stays belong to every plan, so they are not copied. */
+  addPlan(tripId: string, copyOf: string | null = null): string {
+    this.trip(tripId)
+    const plans = this.plans().filter((p) => p.tripId === tripId)
+    if (plans.length >= MAX_PLANS) throw new UserError(`A trip can have ${MAX_PLANS} plans. Remove one first.`)
+    return this.transaction(() => {
+      const id = this.insertPlan(tripId)
+      const items = this.items()
+      for (const stop of plans.find((p) => p.id === copyOf)?.stops ?? []) {
+        const stays = items.filter((i) => i.stopId === stop.id)
+        if (stays.some((i) => i.booked)) continue
+        const stopId = this.insertStop(id, stop)
+        for (const stay of stays) {
+          const now = new Date().toISOString()
+          const copy = randomUUID()
+          this.insert('items', { id: copy, tripId, ...only(stay, ITEM_KEYS), stopId, source: stay.source, createdAt: now, updatedAt: now })
+          if (stop.pickedId === stay.id) this.update('stops', stopId, { pickedId: copy })
+        }
+      }
+      return id
+    })
+  }
+
+  removePlan(id: string): void {
+    const plan = this.plans().find((p) => p.id === id)
+    if (!plan) return
+    if (this.plans().filter((p) => p.tripId === plan.tripId).length < 2) throw new UserError('A trip keeps at least one plan.')
+    this.update('plans', id, { deletedAt: new Date().toISOString() })
+  }
+
+  addStop(planId: string, fields: StopFields): string {
+    if (!this.plans().some((p) => p.id === planId)) throw new UserError('That plan is no longer here.')
+    return this.insertStop(planId, fields)
+  }
+
+  changeStops(changes: { id: string; set: Partial<StopFields> }[]): void {
+    this.transaction(() => {
+      for (const { id, set } of changes) {
+        const old = this.stop(id)
+        const next = { ...old, ...set }
+        refuse(stopProblems(next))
+        this.update('stops', id, only(next, STOP_KEYS))
+        for (const stay of this.items().filter((i) => i.stopId === id && !i.booked)) {
+          const place = !stay.place.trim() || same(stay.place, old.place) ? next.place : stay.place
+          this.update('items', stay.id, { startDate: next.startDate, endDate: next.endDate, place, updatedAt: new Date().toISOString() })
+        }
+      }
+    })
+  }
+
+  removeStop(id: string): void {
+    this.stop(id)
+    this.update('stops', id, { deletedAt: new Date().toISOString() })
+  }
+
+  pickStay(stopId: string, itemId: string | null): void {
+    this.stop(stopId)
+    if (itemId && this.item(itemId).stopId !== stopId) throw new UserError('That stay belongs to another stop.')
+    this.update('stops', stopId, { pickedId: itemId })
+  }
+
+  addOption(stopId: string, fields: Partial<ItemFields>): Item {
+    const { planId, place, startDate, endDate } = this.stop(stopId)
+    const { tripId } = this.plans().find((p) => p.id === planId)!
+    const full = settle({ ...BLANK_ITEM, ...fields, kind: 'stay', booked: false, place, startDate, endDate })
+    refuse(itemProblems(full))
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    this.insert('items', { id, tripId, stopId, ...only(full, ITEM_KEYS), title: full.title.trim(), ...YOU, createdAt: now, updatedAt: now })
+    return this.item(id)
   }
 
   // ---------- files ----------
@@ -289,6 +451,10 @@ export class Store {
       const now = new Date().toISOString()
       const untouched = `batchId = ? AND deletedAt IS NULL AND updatedAt = createdAt`
       this.db.prepare(`UPDATE items SET deletedAt = ? WHERE ${untouched}`).run(now, id)
+      this.db.prepare(
+        `UPDATE stops SET deletedAt = ? WHERE batchId = ? AND deletedAt IS NULL
+         AND NOT EXISTS (SELECT 1 FROM items WHERE items.stopId = stops.id AND items.deletedAt IS NULL)`
+      ).run(now, id)
       this.db.prepare(
         `UPDATE trips SET deletedAt = ? WHERE ${untouched}
          AND NOT EXISTS (SELECT 1 FROM items WHERE items.tripId = trips.id AND items.deletedAt IS NULL)`

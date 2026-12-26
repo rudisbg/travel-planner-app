@@ -1,0 +1,27 @@
+# Working on the code
+
+Electron, React and TypeScript, with SQLite through Node's own `node:sqlite`. Needs Node 22.16 or newer.
+
+| Command | What it does |
+| --- | --- |
+| `npm ci` | Installs what the project needs |
+| `npm run dev` | Opens the app and reloads it as the code changes. It uses separate trip data |
+| `npm run typecheck`, `npm test` | Checks the code |
+| `npm run test:app` | Builds the app and clicks through it |
+| `node tests/app/update.mjs` | Checks that an installed copy updates itself. The build runs it on Windows |
+| `npm run installer` | Makes the Windows installer in `dist/`. Run it on Windows |
+
+- `src/shared`: dates, costs, comparing stays, the one-sentence reader and the calendar file. No Electron in here.
+- `src/main`: storage, backup and the AI folder. All saved data passes the checks in `src/shared/validate.ts`.
+- `src/renderer`: the screens. Colours, lettering and button shapes are in `src/renderer/src/theme.css`.
+
+Trips are saved in `%APPDATA%\Travel planner\data`. They are never part of this repository. When an update changes how
+trips are saved, it first puts a copy in the `before-update` folder there.
+
+## Publishing a version
+
+1. Raise `version` in `package.json`.
+2. Describe what changed at the top of `CHANGELOG.md`. A test fails without it. The app shows it after the update, and
+   the release page shows it too.
+3. Merge to `main`. The build makes the release, and installed copies find it within a few hours, or at once with
+   **Check for a new version** in Settings.

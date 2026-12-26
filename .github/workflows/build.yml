@@ -79,7 +79,9 @@ jobs:
           if gh release view "$version" >/dev/null 2>&1; then
             echo "$version is already released"
           else
+            # The release page shows this version's part of the patch notes.
+            awk -v v="${version#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+            printf '\n---\nInstalled copies update by themselves. For a new computer, download the setup file ending in .exe and open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**.\n' >> notes.md
             # latest.yml is what installed copies read to find this version.
-            gh release create "$version" Travel-planner-setup-*.exe Travel-planner-setup-*.blockmap latest.yml --target "$GITHUB_SHA" --title "Travel planner $version" \
-              --notes "Installed copies update by themselves. For a new computer, download the setup file ending in .exe and double-click it. If Windows says it protected your PC, choose More info, then Run anyway."
+            gh release create "$version" Travel-planner-setup-*.exe Travel-planner-setup-*.blockmap latest.yml --target "$GITHUB_SHA" --title "Travel planner $version" --notes-file notes.md
           fi

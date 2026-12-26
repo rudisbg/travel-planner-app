@@ -65,7 +65,7 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
         }} />
       )}</Field>
       <Field label="Last day">{(id) => <input id={id} type="date" min={form.startDate || undefined} value={form.endDate} onChange={(e) => set({ endDate: e.target.value })} />}</Field>
-      <Field label="People going" hint="Costs are split by this number. You can change it for a single cost.">{(id) => <input id={id} inputMode="numeric" value={people} onChange={(e) => { setPeople(e.target.value); setError('') }} />}</Field>
+      <Field label="People going" hint="Stays are split by this number. Everything else you add is per person.">{(id) => <input id={id} inputMode="numeric" value={people} onChange={(e) => { setPeople(e.target.value); setError('') }} />}</Field>
       <Field label="Time zone there" hint="Keeps times right in Google Calendar.">{(id) => <ZoneSelect id={id} value={form.timeZone} onChange={(timeZone) => set({ timeZone })} />}</Field>
       <Field label="Places" size="all">{(id) => <input id={id} value={form.destinations} placeholder="Bergen, Flåm, Oslo" onChange={(e) => set({ destinations: e.target.value })} />}</Field>
       <Field label="Notes" size="all">{(id) => <textarea id={id} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />}</Field>

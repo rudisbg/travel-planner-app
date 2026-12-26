@@ -1,13 +1,13 @@
 import { createContext, useContext } from 'react'
 import type { Actions, Bridge } from '../../shared/api'
 import { formatTime } from '../../shared/dates'
-import type { Item, ItemFields, Snapshot, Trip, UpdateState } from '../../shared/types'
+import type { Item, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 
 declare global {
   interface Window { planner: Bridge }
 }
 
-export type Tab = 'overview' | 'calendar'
+export type Tab = 'overview' | 'calendar' | 'stays'
 export type Place = { at: 'trips' } | { at: 'settings' } | { at: 'trip'; id: string; tab: Tab; itemId?: string }
 export interface Toast { text: string; bad?: boolean; undo?: () => void }
 
@@ -18,7 +18,9 @@ export interface AppContext {
   act<K extends keyof Actions>(name: K, ...args: Parameters<Actions[K]>): Promise<{ value: Awaited<ReturnType<Actions[K]>> } | undefined>
   go(place: Place): void
   say(toast: Toast): void
-  editItem(trip: Trip, item: Item | null, start?: Partial<ItemFields>): void
+  editItem(trip: Trip, item: Item | null): void
+  /** With a stop the stay is an option to compare there. */
+  editStay(trip: Trip, stay: Item | null, stop: Stop | null): void
   editTrip(trip: Trip | null): void
   removeItem(item: Item): void
 }

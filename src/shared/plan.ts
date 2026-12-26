@@ -33,10 +33,9 @@ function endTitle(item: Item): string {
 
 export const stayName = (item: Item): string => item.place || item.title
 
-/** The stay for the night that starts on this day. A booked stay wins over a planned one. */
+/** The booked stay for the night that starts on this day. Stays that are still being compared don't count. */
 export function stayOn(items: Item[], day: string): Item | null {
-  const fits = items.filter((i) => i.kind === 'stay' && i.startDate && i.endDate && i.startDate <= day && day < i.endDate)
-  return fits.find((i) => i.booked) ?? fits[0] ?? null
+  return items.find((i) => i.kind === 'stay' && i.booked && i.startDate && i.endDate && i.startDate <= day && day < i.endDate) ?? null
 }
 
 /** Nights of a trip are all its days except the last. */
@@ -78,7 +77,7 @@ export interface Todo {
   key: string
   title: string
   detail: string
-  action: { label: string; type: 'stay'; from: string; to: string } | { label: string; type: 'item'; itemId: string }
+  action: { label: string; type: 'stays' } | { label: string; type: 'item'; itemId: string }
 }
 
 const count = (n: number, one: string, many = one + 's'): string =>
@@ -97,12 +96,13 @@ export function todos(trip: Trip, items: Item[]): Todo[] {
     const before = blocks[i - 1]?.stay
     out.push({
       key: 'night-' + b.from,
-      title: `${count(n, 'night')} without a stay`,
+      title: `${count(n, 'night')} without a booked stay`,
       detail: before ? `${when}, after ${stayName(before)}` : when,
-      action: { label: 'Add a stay', type: 'stay', from: b.from, to: b.to }
+      action: { label: 'Compare stays', type: 'stays' }
     })
   })
   for (const item of items) {
+    if (item.kind === 'stay' && !item.booked) continue
     if (outsideTrip(trip, item)) {
       out.push({
         key: 'outside-' + item.id, title: `${item.title} is outside the trip dates`,

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { addDays, dateNumber, dayRange, daysBetween, longDay, monthName, shortDay, weekday } from '../../../shared/dates'
 import { calendarRows, entriesOn, nightBlocks, outsideTrip, stayName } from '../../../shared/plan'
 import { parseQuickAdd } from '../../../shared/quickadd'
-import { KIND_LABEL, type Item, type ItemFields, type Trip } from '../../../shared/types'
+import { KIND_LABEL, type Item, type Trip } from '../../../shared/types'
 import { useApp, useTime } from '../app-context'
 import { Choices } from '../parts/controls'
 import { costLines } from '../parts/cost-text'
@@ -19,7 +19,8 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   useEffect(() => { if (openItem) { setPicked(openItem); setShow('all') } }, [openItem])
   useEffect(() => { if (openItem) details.current?.scrollIntoView({ block: 'nearest' }) }, [openItem])
 
-  const items = data.items.filter((i) => i.tripId === trip.id)
+  // Stays that are still being compared live in the Stays tab.
+  const items = data.items.filter((i) => i.tripId === trip.id && (i.kind !== 'stay' || i.booked))
   const shown = items.filter((i) => show === 'all' || i.booked === (show === 'booked'))
   const current = items.find((i) => i.id === picked)
   const rows = calendarRows(trip)
@@ -39,7 +40,6 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
         <Choices label="Show" options={[['all', 'All'], ['booked', 'Booked'], ['planned', 'Planned']]} value={show} onPick={setShow} />
         <div className="row push">
           <button className="plain-button" onClick={() => editItem(trip, null)}>Add with details</button>
-          <button className="plain-button" onClick={() => editItem(trip, null, nextStay(trip, items))}>Add a stay</button>
           <button className="plain-button" aria-expanded={exporting} onClick={() => setExporting(!exporting)}>Export to Google Calendar</button>
         </div>
       </div>
@@ -87,17 +87,12 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   )
 }
 
-/** The next stay starts on the first night that has none. */
-function nextStay(trip: Trip, items: Item[]): Partial<ItemFields> {
-  const gap = nightBlocks(trip, items).find((b) => !b.stay)
-  return { kind: 'stay', startDate: gap?.from ?? null, endDate: gap?.to ?? null }
-}
-
 function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void }) {
-  const { act } = useApp()
+  const { act, go } = useApp()
   const time = useTime()
   const [text, setText] = useState('')
   const [said, setSaid] = useState('')
+  const [compared, setCompared] = useState(false)
   const read = useMemo(() => parseQuickAdd(text, trip), [text, trip])
 
   const add = async (): Promise<void> => {
@@ -106,8 +101,10 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     const done = await act('addItem', trip.id, fields)
     if (!done) return
     setText('')
-    setSaid(`${read.title} added on ${longDay(read.startDate!)}.`)
-    onAdded(done.value)
+    const option = read.kind === 'stay' && !read.booked
+    setCompared(option)
+    setSaid(option ? `${read.title} added to the Stays tab. It shows here once you confirm it as booked.` : `${read.title} added on ${longDay(read.startDate!)}.`)
+    if (!option) onAdded(done.value)
   }
 
   const chips: [string, string][] = !read ? [] : ([
@@ -118,7 +115,7 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     read.endDate && ['To', longDay(read.endDate)],
     read.endTime && ['Until', time(read.endTime)],
     (read.place || read.endPlace) && ['Place', [read.place, read.endPlace].filter(Boolean).join(' to ')],
-    read.price !== null && ['Price', costLines({ ...EMPTY_COST, ...read }, trip.people)!.total],
+    read.price !== null && ['Price', costLines({ ...read, deposit: null }, trip.people)!.total],
     read.booked && ['Status', 'Booked']
   ].filter(Boolean) as [string, string][])
 
@@ -141,7 +138,7 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
       </form>
       <div className="row reading" role="status">
         {chips.map(([k, v]) => <span className="chip" key={k}><span>{k}</span> {v}</span>)}
-        {read?.problem ? <span className="warn">{read.problem}</span> : read?.hint ? <span>{read.hint}</span> : said && <b>{said}</b>}
+        {read?.problem ? <span className="warn">{read.problem}</span> : read?.hint ? <span>{read.hint}</span> : said && <><b>{said}</b>{compared && <button className="link-button" onClick={() => go({ at: 'trip', id: trip.id, tab: 'stays' })}>Open Stays</button>}</>}
       </div>
       <div className="row tries">
         <span>Try</span>
@@ -150,13 +147,12 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     </section>
   )
 }
-const EMPTY_COST = { startZone: null, endZone: null, info: '', reference: '', link: '', count: 1, deposit: null }
 
 /** The strip under the days that shows where each night is spent. A block runs from midday to midday. */
 function Nights({ trip, days, columns, items, picked, onPick, hideGaps }: {
   trip: Trip; days: string[]; columns: number; items: Item[]; picked?: string; onPick: (id: string) => void; hideGaps: boolean
 }) {
-  const { editItem } = useApp()
+  const { go } = useApp()
   // Blocks are worked out for the whole trip and cut to this row, so one can run on into the next row.
   const at = (day: string): number => Math.min(Math.max(daysBetween(days[0]!, day) + 0.5, 0), days.length)
   const blocks = nightBlocks(trip, items).filter((b) => at(b.to) > at(b.from))
@@ -168,11 +164,11 @@ function Nights({ trip, days, columns, items, picked, onPick, hideGaps }: {
         const style = { left: `calc(${(at(b.from) / columns) * 100}% + 3px)`, width: `calc(${(wide / columns) * 100}% - 6px)` }
         if (!b.stay) {
           if (hideGaps) return null
-          return <button key={b.from} className="night none" style={style} onClick={() => editItem(trip, null, { kind: 'stay', startDate: b.from, endDate: b.to })}>{wide > 1 ? 'No stay yet, add one' : 'Add a stay'}</button>
+          return <button key={b.from} className="night none" style={style} onClick={() => go({ at: 'trip', id: trip.id, tab: 'stays' })}>{wide > 1 ? 'No stay booked yet' : 'No stay'}</button>
         }
         const stay = b.stay
         return (
-          <button key={b.from} className={'night' + (stay.booked ? '' : ' planned')} style={style} aria-pressed={stay.id === picked} onClick={() => onPick(stay.id)}>
+          <button key={b.from} className="night" style={style} aria-pressed={stay.id === picked} onClick={() => onPick(stay.id)}>
             {[stayName(stay), stay.place && stay.title].filter(Boolean).join(', ')}
           </button>
         )
@@ -192,6 +188,10 @@ function Details({ trip, item }: { trip: Trip; item: Item }) {
   const attach = async (): Promise<void> => {
     const done = await act('attachTickets', item.id)
     if (done?.value) say({ text: done.value === 1 ? 'Ticket attached.' : `${done.value} files attached.` })
+  }
+  const toggle = async (): Promise<void> => {
+    if (!(await act('changeItem', item.id, { booked: !item.booked })) || item.kind !== 'stay') return
+    say({ text: `${item.title} is back in the Stays tab.`, undo: () => void act('changeItem', item.id, { booked: true }) })
   }
   return (
     <div className="details">
@@ -222,7 +222,7 @@ function Details({ trip, item }: { trip: Trip; item: Item }) {
       </dl>
       <div className="buttons">
         <button className="plank-button" onClick={() => editItem(trip, item)}>Edit</button>
-        <button className="plain-button" onClick={() => void act('changeItem', item.id, { booked: !item.booked })}>{item.booked ? 'Mark as planned' : 'Mark as booked'}</button>
+        <button className="plain-button" onClick={() => void toggle()}>{item.kind === 'stay' ? 'Not booked after all' : item.booked ? 'Mark as planned' : 'Mark as booked'}</button>
         <button className="plain-button" onClick={() => removeItem(item)}>Remove</button>
       </div>
     </div>

@@ -14,7 +14,7 @@ describe('quick add', () => {
   it.each([
     ['concert jun 17 20:00', { title: 'Concert', startDate: '2027-06-17', startTime: '20:00' }],
     ['train to Koper 17 june 9:15', { kind: 'train', title: 'Train to Koper', endPlace: 'Koper', startDate: '2027-06-17', startTime: '09:15' }],
-    ['dinner in Piran friday 19:30 €40', { kind: 'food', title: 'Dinner in Piran', place: 'Piran', startDate: '2027-06-18', startTime: '19:30', price: 40, basis: 'total' }],
+    ['dinner in Piran friday 19:30 €40', { kind: 'food', title: 'Dinner in Piran', place: 'Piran', startDate: '2027-06-18', startTime: '19:30', price: 40, basis: 'person' }],
     ['flight from Riga to Vienna 12.06 at 10:40', { kind: 'flight', place: 'Riga', endPlace: 'Vienna', startDate: '2027-06-12', startTime: '10:40', title: 'Flight from Riga to Vienna' }],
     ['museum on june 14th at 2pm', { title: 'Museum', startDate: '2027-06-14', startTime: '14:00' }],
     ['castle tour 2027-06-16 at 11.30', { title: 'Castle tour', startDate: '2027-06-16', startTime: '11:30' }],
@@ -41,7 +41,7 @@ describe('quick add', () => {
   it('reads a car rental with both days and times', () => {
     expect(read('car rental jun 12 10:00 to jun 19 12:00 €56.25 per day booked')).toMatchObject({
       kind: 'car', title: 'Car rental', startDate: '2027-06-12', startTime: '10:00', endDate: '2027-06-19', endTime: '12:00',
-      price: 56.25, basis: 'day', booked: true
+      price: 450, basis: 'person', booked: true, hint: '€56.25 a day for 8 days.'
     })
   })
 
@@ -49,6 +49,11 @@ describe('quick add', () => {
     expect(read('rafting jun 14 €45 each')).toMatchObject({ price: 45, basis: 'person', title: 'Rafting' })
     expect(read('cabin jun 14-16 €80 per night')).toMatchObject({ price: 80, basis: 'night' })
     expect(read('museum jun 14 12,50 € pp')).toMatchObject({ price: 12.5, basis: 'person', title: 'Museum' })
+  })
+
+  it('keeps the number of people for stays only', () => {
+    expect(read('dinner for 2 jun 14 €40')).toMatchObject({ title: 'Dinner for 2', people: null, price: 40, basis: 'person' })
+    expect(read('cabin jun 14-16 €300 for 6')).toMatchObject({ title: 'Cabin', people: 6, price: 300, basis: 'total' })
   })
 
   it('picks the right year when a trip crosses new year', () => {

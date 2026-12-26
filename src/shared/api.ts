@@ -1,4 +1,4 @@
-import type { ItemFields, Result, Settings, Snapshot, TripFields, UpdateState } from './types'
+import type { ItemFields, Removable, Result, Settings, Snapshot, StopFields, TripFields, UpdateState } from './types'
 
 /** Everything the screens can ask the app to do. Each change is followed by a fresh snapshot. */
 export interface Actions {
@@ -9,7 +9,18 @@ export interface Actions {
   addItem(tripId: string, fields: Partial<ItemFields>): string
   changeItem(id: string, changes: Partial<ItemFields>): void
   removeItem(id: string): void
-  restore(target: 'trip' | 'item', id: string): void
+  restore(target: Removable, id: string): void
+  /** Starts an empty plan, or a copy of another one. */
+  addPlan(tripId: string, copyOf: string | null): string
+  removePlan(id: string): void
+  addStop(planId: string, fields: StopFields): string
+  /** Several at once, because the next stop often moves along. The options move with their stop. */
+  changeStops(changes: { id: string; set: Partial<StopFields> }[]): void
+  removeStop(id: string): void
+  /** Chooses an option for now. Null leaves the stop undecided. */
+  pickStay(stopId: string, itemId: string | null): void
+  /** Adds a stay to a stop as one of its options. */
+  addOption(stopId: string, fields: Partial<ItemFields>): string
   /** Returns how many files were attached, or 0 when the person cancelled. */
   attachTickets(itemId: string): Promise<number>
   openTicket(id: string): Promise<void>
@@ -30,6 +41,8 @@ export interface Actions {
   undoBatch(id: string): number
   decideProposal(id: string, approve: boolean): void
   version(): string
+  /** Remembers that the patch notes of this version were shown. */
+  notesSeen(): void
   updateState(): UpdateState
   checkForUpdate(): void
   /** Closes the app, installs the downloaded version and opens it again. */

@@ -1,12 +1,14 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiFolder } from '../../src/main/aifolder'
 import { backUp, restoreBackup } from '../../src/main/backup'
-import { Store } from '../../src/main/store'
+import { MIGRATIONS, Store } from '../../src/main/store'
 import { toCalendarFile } from '../../src/shared/ics'
-import type { TripFields } from '../../src/shared/types'
+import { optionsOf } from '../../src/shared/stays'
+import type { ItemFields, TripFields } from '../../src/shared/types'
 
 const TRIP: TripFields = {
   name: 'Sample trip', startDate: '2027-06-12', endDate: '2027-06-19', destinations: 'Lakes', people: 4, timeZone: 'Europe/Vienna', notes: ''
@@ -61,6 +63,106 @@ describe('store', () => {
     expect(readFileSync(store.ticketFile(ticket.id), 'utf8')).toBe('ticket')
     store.removeTicket(ticket.id)
     expect(readdirSync(join(store.folder, 'tickets'))).toEqual([])
+  })
+})
+
+describe('comparing stays', () => {
+  const HUT: Partial<ItemFields> = { kind: 'stay', title: 'Hut', place: 'Bled', startDate: '2027-06-12', endDate: '2027-06-15', price: 300 }
+  let tripId: string
+  beforeEach(() => { tripId = store.addTrip(TRIP).id })
+  const plans = () => store.plans()
+
+  it('puts a stay that is not booked with others for the same place and days, and picks none', () => {
+    store.addItem(tripId, HUT)
+    store.addItem(tripId, { ...HUT, title: 'Loft', place: 'bled ' })
+    store.addItem(tripId, { ...HUT, title: 'Flat', place: 'Piran' })
+    expect(plans()).toHaveLength(1)
+    expect(plans()[0]!.stops.map((s) => [s.place, optionsOf(s, store.items()).length, s.pickedId])).toEqual([['Bled', 2, null], ['Piran', 1, null]])
+  })
+  it('picks and unpicks', () => {
+    const hut = store.addItem(tripId, HUT)
+    store.pickStay(hut.stopId!, hut.id)
+    expect(plans()[0]!.stops[0]!.pickedId).toBe(hut.id)
+    store.pickStay(hut.stopId!, null)
+    expect(plans()[0]!.stops[0]!.pickedId).toBeNull()
+    store.pickStay(hut.stopId!, hut.id)
+    store.removeItem(hut.id)
+    expect(plans()[0]!.stops[0]!.pickedId).toBeNull()
+  })
+  it('moves the options with their stop, but not a booked stay', () => {
+    const stopId = store.addStop(plans()[0]!.id, { place: '', startDate: '2027-06-12', endDate: '2027-06-14', lodging: 'room' })
+    store.addOption(stopId, { title: 'Loft' })
+    const flat = store.addOption(stopId, { title: 'Flat' })
+    store.changeItem(flat.id, { booked: true })
+    store.changeStops([{ id: stopId, set: { place: 'Bled', endDate: '2027-06-16' } }])
+    expect(store.items().map((i) => [i.title, i.place, i.endDate])).toEqual([['Loft', 'Bled', '2027-06-16'], ['Flat', '', '2027-06-14']])
+    // Cancelling finds it a stop for its own days.
+    store.changeItem(flat.id, { booked: false })
+    expect(plans()[0]!.stops.map((s) => s.endDate).sort()).toEqual(['2027-06-14', '2027-06-16'])
+  })
+  it('copies a plan with its options and picks, without booked stays', () => {
+    const hut = store.addItem(tripId, HUT)
+    store.pickStay(hut.stopId!, hut.id)
+    store.addItem(tripId, { ...HUT, title: 'Flat', place: 'Piran', startDate: '2027-06-15', endDate: '2027-06-19', booked: true })
+    const copy = store.addPlan(tripId, plans()[0]!.id)
+    const [stop, ...more] = plans().find((p) => p.id === copy)!.stops
+    expect(more).toEqual([])
+    const [option] = optionsOf(stop!, store.items())
+    expect(option).toMatchObject({ title: 'Hut', price: 300 })
+    expect(option!.id).not.toBe(hut.id)
+    expect(stop!.pickedId).toBe(option!.id)
+  })
+  it('hides options with their stop or plan, keeps booked stays, and brings them back', () => {
+    const second = store.addPlan(tripId)
+    const stopId = store.addStop(second, { place: 'Bled', startDate: '2027-06-12', endDate: '2027-06-14', lodging: 'hut' })
+    store.addOption(stopId, { title: 'Loft' })
+    const flat = store.addOption(stopId, { title: 'Flat' })
+    store.changeItem(flat.id, { booked: true })
+    store.removePlan(second)
+    expect(store.items().map((i) => i.title)).toEqual(['Flat'])
+    expect(() => store.removePlan(plans()[0]!.id)).toThrow('at least one plan')
+    store.restore('plan', second)
+    expect(store.items()).toHaveLength(2)
+    store.removeStop(stopId)
+    store.changeItem(flat.id, { booked: false })
+    expect(store.items().map((i) => i.title)).toEqual(['Flat'])
+    expect(plans()[0]!.stops).toHaveLength(1)
+  })
+})
+
+describe('trips saved by version 0.2.0', () => {
+  it('keeps everything, moves stays to compare and prices the rest per person', () => {
+    store.close()
+    rmSync(join(root, 'data'), { recursive: true })
+    mkdirSync(join(root, 'data'))
+    const old = new DatabaseSync(join(root, 'data', 'trips.db'))
+    old.exec(MIGRATIONS[0] as string)
+    old.exec('PRAGMA user_version = 1')
+    old.exec(`INSERT INTO trips VALUES ('t', 'Old trip', '2027-06-12', '2027-06-19', '', 8, 'Europe/Vienna', '', 'preset:hills', 'you', NULL, 'now', 'now', NULL)`)
+    const add = (id: string, kind: string, booked: number, price: number, basis: string, people: number | null = null, count = 1, from = '2027-06-12', to: string | null = null): void => {
+      old.prepare(`INSERT INTO items (id, tripId, kind, title, booked, startDate, endDate, place, endPlace, info, reference, link, price, basis, people, count, source, createdAt, updatedAt)
+        VALUES (?, 't', ?, ?, ?, ?, ?, '', '', '', '', '', ?, ?, ?, ?, 'you', ?, 'now')`).run(id, kind, id, booked, from, to, price, basis, people, count, id)
+    }
+    add('a flight', 'flight', 1, 95, 'person')
+    add('b dinner', 'food', 0, 40, 'total')
+    add('c tickets', 'concert', 1, 120, 'total', 2)
+    add('d car', 'car', 1, 50, 'day', null, 2, '2027-06-12', '2027-06-16')
+    add('e hut', 'stay', 0, 480, 'total', null, 1, '2027-06-12', '2027-06-15')
+    add('f loft', 'stay', 0, 90, 'night', null, 1, '2027-06-12', '2027-06-15')
+    add('g flat', 'stay', 1, 200, 'total', null, 1, '2027-06-15', '2027-06-19')
+    old.close()
+
+    store = new Store(join(root, 'data'))
+    const by = Object.fromEntries(store.items().map((i) => [i.id, i]))
+    expect(Object.fromEntries(Object.values(by).map((i) => [i.id, [i.price, i.basis, i.people]]))).toEqual({
+      'a flight': [95, 'person', null], 'b dinner': [40, 'person', null], 'c tickets': [60, 'person', null], 'd car': [50, 'person', null],
+      'e hut': [480, 'total', null], 'f loft': [90, 'night', null], 'g flat': [200, 'total', null]
+    })
+    expect(by['d car']!.info).toBe('2 cars')
+    expect(store.plans()).toMatchObject([{ tripId: 't', stops: [{ startDate: '2027-06-12', endDate: '2027-06-15', pickedId: null }] }])
+    expect(optionsOf(store.plans()[0]!.stops[0]!, store.items()).map((i) => i.id)).toEqual(['e hut', 'f loft'])
+    expect(readdirSync(join(root, 'data', 'before-update'))).toHaveLength(1)
+    store.addItem('t', { title: 'Still works' })
   })
 })
 
@@ -160,6 +262,26 @@ describe('AI folder', () => {
     store.decideProposal(remove!.id, false)
     expect(store.items()).toHaveLength(1)
     expect(store.proposals()).toEqual([])
+  })
+
+  it('adds stays to compare to the plan it names, and starts the next one', () => {
+    const stay = { type: 'item', trip: tripId, kind: 'stay', title: 'Loft', place: 'Bled', startDate: '2027-06-12', endDate: '2027-06-15', price: 90, basis: 'night' }
+    const { report } = send('plans.json', { add: [stay, stay, { ...stay, plan: 'b' }, { ...stay, plan: 'D' }, { ...stay, plan: 'A', booked: true }] })
+    expect(report.added).toHaveLength(2)
+    expect(report.skipped).toHaveLength(1)
+    expect(report.problems.map((p: { problem: string }) => p.problem)).toEqual([
+      '"plan" must be one of A, B, or C to start a new one', '"plan" is only for a stay that is not booked'
+    ])
+    ai.write()
+    expect(copies()[0].stayPlans).toMatchObject([{ plan: 'A', stops: [{ place: 'Bled' }] }, { plan: 'B', stops: [{ place: 'Bled' }] }])
+    expect(copies()[0].items.map((i: { plan: string }) => i.plan)).toEqual(['A', 'B'])
+    store.undoBatch(store.snapshot().batches[0]!.id)
+    expect(store.plans().flatMap((p) => p.stops)).toEqual([])
+  })
+
+  it('refuses a group price for anything but a stay', () => {
+    const { report } = send('price.json', { add: [{ type: 'item', trip: tripId, kind: 'hike', title: 'Raft', price: 200, basis: 'total' }] })
+    expect(report.problems[0].problem).toContain('Only a stay is priced for the group')
   })
 
   it('undoes a file but keeps what was edited afterwards', async () => {

@@ -107,7 +107,6 @@ button:disabled { cursor: default; opacity: .55; }
 .costs td { text-align: right; }
 .costs tbody tr:first-child > * { border-top: 0; }
 .costs .total > * { border-top: 2px solid var(--wood); font-weight: 800; font-size: 20px; }
-.costs .each > * { border-top: 0; padding-top: 0; }
 
 /* calendar */
 .quick label { display: block; font-size: 22px; font-weight: 800; margin-bottom: 8px; }
@@ -134,7 +133,6 @@ button:disabled { cursor: default; opacity: .55; }
 .event b { display: block; font-weight: 700; overflow-wrap: anywhere; }
 .nights { position: relative; height: 54px; border-top: 1px solid var(--card-line); }
 .night { position: absolute; top: 5px; height: 44px; border: 2px solid var(--bar); border-radius: 5px; background: var(--bar); color: var(--bar-text); font-weight: 700; padding: 0 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.night.planned { background: var(--card); color: var(--booked); border-style: dashed; }
 .night.none { background: var(--card); color: var(--link); border: 2px dashed #a3370f; }
 .details { display: flex; flex-wrap: wrap; gap: 16px 40px; }
 .details > div:first-child { flex: 1 1 300px; min-width: 0; }
@@ -147,6 +145,54 @@ button:disabled { cursor: default; opacity: .55; }
 .ticket { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: baseline; }
 .undated { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .undated .event { width: auto; min-height: 44px; max-width: 280px; }
+
+/* stays */
+.stays-head { align-items: flex-end; }
+.stays-head h2 { font-size: 34px; font-weight: 800; line-height: 1.1; }
+.sum { text-align: right; }
+.sum b { font-size: 40px; font-weight: 800; line-height: 1; }
+.strip { overflow-x: auto; }
+.strip-inner { display: flex; flex-direction: column; gap: 6px; }
+.strip-days { display: grid; font-size: 14px; font-weight: 600; }
+.strip-days span { border-left: 1px solid var(--card-line); padding-left: 6px; white-space: nowrap; }
+.strip-bar { min-height: 32px; padding: 3px 10px; border: 2px solid var(--wood); border-radius: 4px; background: var(--wood); color: var(--wood-text); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip-bar.open { background: var(--card); color: var(--text); border-style: dashed; }
+.strip-bar.booked { background: var(--bar); border-color: var(--bar); color: var(--bar-text); }
+.strip > p { margin-top: 10px; position: sticky; left: 0; }
+.booked-stay { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 24px; }
+.booked-stay:last-child { padding-bottom: 0; }
+.booked-stay h3 { font-size: 20px; font-weight: 800; overflow-wrap: anywhere; }
+.booked-stay > .row { grid-column: 1 / -1; gap: 4px 20px; }
+.card > .lines:first-child > li:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+.stop { display: flex; flex-direction: column; gap: 14px; }
+.stop-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 22px; }
+.stop-head .label { font-size: 14px; font-weight: 600; }
+.stop-place { flex: 1 1 200px; }
+.stop-head label > span { display: block; }
+.stop-head input, .stop-head select { width: 100%; min-height: 44px; padding: 6px 12px; border: 2px solid var(--wood); border-radius: var(--button-round); background: var(--field); }
+.stop-place input { font-size: 20px; font-weight: 700; }
+.stepper > div { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.stepper .plain-button { width: 44px; padding: 0; font-size: 20px; }
+.stepper b { min-width: 26px; text-align: center; }
+.links { gap: 4px 20px; }
+.options-wrap { overflow-x: auto; }
+.options { width: 100%; min-width: 760px; border-collapse: collapse; }
+.options th, .options td { text-align: left; padding: 9px 12px 9px 0; border-top: 1px solid var(--card-line); vertical-align: top; }
+.options thead th { border-top: 0; font-size: 14px; font-weight: 600; padding-top: 0; }
+.options tbody th { width: 30%; font-weight: 700; overflow-wrap: anywhere; }
+.options tbody th small { display: block; font-size: 14px; font-weight: 500; white-space: pre-wrap; }
+.options tbody th .row { gap: 0 16px; font-size: 15px; }
+.options .on > * { background: var(--leaf); }
+.options .on > th { box-shadow: inset 5px 0 0 var(--wood); padding-left: 14px; }
+.options td:last-child, .options thead th:last-child { width: 92px; padding-right: 0; }
+.options td:last-child button { width: 88px; }
+
+/* patch notes */
+.notes h4 { margin: 14px 0 6px; font-size: 18px; font-weight: 800; }
+.notes ul { padding-left: 20px; list-style: disc; }
+.notes li { margin-bottom: 6px; max-width: 68ch; }
+details.setting { display: block; }
+summary { cursor: pointer; font-weight: 700; }
 
 /* forms */
 dialog { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 0; border-radius: 8px; background: var(--card); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .45); }

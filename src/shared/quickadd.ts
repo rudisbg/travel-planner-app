@@ -1,5 +1,5 @@
 import { addDays, dayRange, daysBetween, isDay, longDay, rangeLabel, shortDay, toDay, weekdayIndex } from './dates'
-import type { Basis, Kind, Trip } from './types'
+import type { Basis, ItemFields, Kind, Trip } from './types'
 
 export interface QuickAdd {
   kind: Kind
@@ -67,20 +67,26 @@ export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
     if (m && fn(m) !== false) text = text.replace(m[0], ' ')
   }
 
+  const kindOf = (s: string): Kind => KIND_WORDS.find(([re]) => re.test(s))?.[1] ?? 'activity'
+  // Only a stay is shared by the group. Anything else is priced per person, so "for 2" stays part of its name.
+  const stay = kindOf(text) === 'stay'
+  let daily = false
   const per = '(?:\\s*(each|pp|a head|(?:per|a|/)\\s*(?:person|night|day)))?'
   const setPrice = (n: string, unit?: string): void => {
     out.price = Number(n.replace(',', '.'))
     const u = unit?.toLowerCase() ?? ''
-    out.basis = /night/.test(u) ? 'night' : /day/.test(u) ? 'day' : u ? 'person' : 'total'
+    const timed = /night|day/.test(u)
+    daily = timed && !stay
+    out.basis = !stay ? 'person' : timed ? 'night' : u ? 'person' : 'total'
   }
   const amount = '(\\d+(?:[.,]\\d{1,2})?)'
   take(new RegExp(`€\\s?${amount}${per}${R}`, 'iu'), (m) => setPrice(m[1]!, m[2]))
   if (out.price === null) take(new RegExp(`${L}${amount}\\s?(?:€|eur(?:os?)?${R})${per}`, 'iu'), (m) => setPrice(m[1]!, m[2]))
 
-  take(rx('(?:for\\s+)?(\\d{1,2})\\s*(?:people|persons|ppl|of us)'), (m) => setPeople(out, m[1]!))
+  if (stay) take(rx('(?:for\\s+)?(\\d{1,2})\\s*(?:people|persons|ppl|of us)'), (m) => setPeople(out, m[1]!))
   let nights = 0
   take(rx('(?:for\\s+)?(\\d{1,2})\\s*nights?'), (m) => { nights = Number(m[1]) })
-  if (out.people === null) take(new RegExp(`${L}for\\s+(\\d{1,2})(?=\\s|$)(?!\\s*(?:days?|hours?|${MONTH}))`, 'iu'), (m) => setPeople(out, m[1]!))
+  if (stay && out.people === null) take(new RegExp(`${L}for\\s+(\\d{1,2})(?=\\s|$)(?!\\s*(?:days?|hours?|${MONTH}))`, 'iu'), (m) => setPeople(out, m[1]!))
   take(rx('(?:already\\s+)?booked'), () => { out.booked = true })
 
   const tokens = findTokens(text, trip)
@@ -89,11 +95,22 @@ export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
   if (out.endTime && out.startTime && !out.endDate && out.startDate && out.endTime < out.startTime) out.endDate = addDays(out.startDate, 1)
 
   text = text.replace(/\s+/g, ' ').trim().replace(/^[\s,-]+|[\s,-]+$/g, '').replace(/\s(?:at|on|for|from|in)$/iu, '')
-  out.kind = KIND_WORDS.find(([re]) => re.test(text))?.[1] ?? 'activity'
+  out.kind = kindOf(text)
+  if (daily && out.price !== null) {
+    const days = rentalDays(out)
+    out.hint = `€${out.price} a day for ${days} ${days === 1 ? 'day' : 'days'}.`
+    out.price = Math.round(out.price * days * 100) / 100
+  }
   out.title = capital(text)
   readPlaces(text, out)
   check(out, trip)
   return out
+}
+
+/** Rental days are counted in blocks of 24 hours, and a started block counts. */
+function rentalDays(item: Pick<ItemFields, 'startDate' | 'endDate' | 'startTime' | 'endTime'>): number {
+  const days = item.startDate && item.endDate ? daysBetween(item.startDate, item.endDate) : 0
+  return Math.max(1, days + (item.startTime && item.endTime && item.endTime > item.startTime ? 1 : 0))
 }
 
 function setPeople(out: QuickAdd, n: string): boolean {

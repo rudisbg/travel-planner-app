@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { euros, split, summarise } from '../../src/shared/costs'
+import { euros, personCost, stayCost, summarise } from '../../src/shared/costs'
 import { isDay, rangeLabel, zonedInstant } from '../../src/shared/dates'
 import { calendarRows, entriesOn, nightBlocks, todos } from '../../src/shared/plan'
-import type { Item, Trip } from '../../src/shared/types'
+import { coverage, moveStop, nextStop, openStops, planCost, searchLinks } from '../../src/shared/stays'
+import type { Item, Plan, Stop, Trip } from '../../src/shared/types'
 
 export const trip: Trip = {
   id: 't1', name: 'Sample trip', startDate: '2027-06-12', endDate: '2027-06-19', destinations: '', people: 4,
@@ -13,38 +14,35 @@ let n = 0
 export const item = (over: Partial<Item>): Item => ({
   id: 'i' + ++n, tripId: 't1', kind: 'activity', title: 'Thing', booked: false, startDate: null, startTime: null,
   endDate: null, endTime: null, startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '',
-  link: '', price: null, basis: 'total', people: null, count: 1, deposit: null, tickets: [], source: 'you', batchId: null,
+  link: '', price: null, basis: 'total', people: null, deposit: null, rating: '', payment: '', stopId: null, tickets: [], source: 'you', batchId: null,
   createdAt: '2027-01-01T00:00:00.000Z', updatedAt: '2027-01-01T00:00:00.000Z', ...over
 })
 
-describe('group costs', () => {
+describe('costs', () => {
+  const stay = { kind: 'stay', startDate: '2027-06-12', endDate: '2027-06-15' } as const
   it('splits a stay total by nights and people', () => {
-    expect(split(item({ kind: 'stay', startDate: '2027-06-12', endDate: '2027-06-15', price: 480 }), 8)).toMatchObject({
-      total: 480, nights: 3, perNight: 160, perPerson: 60, perPersonNight: 20
-    })
+    expect(stayCost(item({ ...stay, price: 480 }), 8)).toMatchObject({ total: 480, nights: 3, perNight: 160, perPerson: 60, perPersonNight: 20 })
   })
   it('works back from a price per person or per night', () => {
-    const stay = { kind: 'stay', startDate: '2027-06-12', endDate: '2027-06-15' } as const
-    expect(split(item({ ...stay, price: 20, basis: 'person' }), 8)!.total).toBe(160)
-    expect(split(item({ ...stay, price: 100, basis: 'night' }), 8)!.total).toBe(300)
+    expect(stayCost(item({ ...stay, price: 20, basis: 'person' }), 8)!.total).toBe(160)
+    expect(stayCost(item({ ...stay, price: 100, basis: 'night' }), 8)!.total).toBe(300)
   })
-  it('multiplies a car by days and number of cars, and leaves the deposit out', () => {
-    const car = item({ kind: 'car', startDate: '2027-06-12', endDate: '2027-06-16', price: 50, basis: 'day', count: 2, deposit: 200 })
-    expect(split(car, 8)).toMatchObject({ total: 400, days: 4, perPerson: 50 })
-    expect(split({ ...car, startTime: '10:00', endTime: '12:00' }, 8)!.days).toBe(5)
-    expect(split({ ...car, basis: 'total' }, 8)!.total).toBe(50)
+  it('lets fewer people share a stay than are on the trip', () => {
+    expect(stayCost(item({ ...stay, price: 60, people: 3 }), 8)!.perPerson).toBe(20)
   })
-  it('lets one cost have fewer people than the trip', () => {
-    expect(split(item({ price: 60, people: 3 }), 8)!.perPerson).toBe(20)
+  it('leaves everything else as it was typed, for one person', () => {
+    expect(personCost(item({ kind: 'flight', price: 95 }), 8)).toBe(95)
+    expect(stayCost(item({ kind: 'flight', price: 95 }), 8)).toBeNull()
   })
-  it('adds up booked costs and keeps planned ones apart', () => {
+  it('adds up what one person pays for what is booked', () => {
     const items = [
       item({ kind: 'stay', booked: true, price: 400, startDate: '2027-06-12', endDate: '2027-06-14' }),
-      item({ kind: 'flight', booked: true, price: 90, basis: 'person' }),
+      item({ kind: 'stay', price: 999, startDate: '2027-06-14', endDate: '2027-06-16' }),
+      item({ kind: 'flight', booked: true, price: 90 }),
       item({ price: 30 })
     ]
     expect(summarise(trip, items)).toEqual({
-      rows: [{ category: 'Stays', total: 400 }, { category: 'Flights', total: 360 }], total: 760, perPerson: 190, planned: 30
+      rows: [{ category: 'Stays', perPerson: 100 }, { category: 'Flights', perPerson: 90 }], perPerson: 190, planned: 30, staysTotal: 400
     })
   })
   it('writes euros', () => {
@@ -77,7 +75,10 @@ describe('trip plan', () => {
     expect(nightBlocks(trip, [bled]).map((b) => [b.from, b.to, b.stay?.place ?? null])).toEqual([
       ['2027-06-12', '2027-06-15', 'Bled'], ['2027-06-15', '2027-06-19', null]
     ])
-    expect(todos(trip, [bled])[0]).toMatchObject({ title: 'Four nights without a stay', detail: '15 to 18 June, after Bled' })
+    expect(todos(trip, [bled])[0]).toMatchObject({ title: 'Four nights without a booked stay', detail: '15 to 18 June, after Bled' })
+  })
+  it('leaves out a stay that is still being compared', () => {
+    expect(nightBlocks(trip, [{ ...bled, booked: false }])).toMatchObject([{ from: '2027-06-12', to: '2027-06-19', stay: null }])
   })
   it('reminds about missing tickets and items outside the trip', () => {
     const flight = item({ kind: 'flight', title: 'Flight home', booked: true, startDate: '2027-06-19' })
@@ -91,5 +92,50 @@ describe('trip plan', () => {
   it('wraps long trips into rows', () => {
     expect(calendarRows(trip)).toHaveLength(1)
     expect(calendarRows({ startDate: '2027-06-01', endDate: '2027-06-15' }).map((r) => r.length)).toEqual([7, 7, 1])
+  })
+})
+
+describe('comparing stays', () => {
+  const stop = (id: string, place: string, from: number, to: number, pickedId: string | null = null): Stop =>
+    ({ id, planId: 'p1', place, startDate: `2027-06-${from}`, endDate: `2027-06-${to}`, lodging: 'room', pickedId })
+  const plan = (...stops: Stop[]): Plan => ({ id: 'p1', tripId: 't1', stops })
+  const option = (id: string, s: Stop, over: Partial<Item> = {}): Item =>
+    item({ id, kind: 'stay', stopId: s.id, startDate: s.startDate, endDate: s.endDate, price: 100, basis: 'night', ...over })
+
+  it('counts only what is picked', () => {
+    const bled = stop('a', 'Bled', 12, 15, 'x'), piran = stop('b', 'Piran', 15, 19)
+    const items = [option('x', bled), option('y', bled, { price: 50 }), option('z', piran)]
+    expect(planCost(plan(bled, piran), items, 4)).toEqual({ total: 300, perPerson: 75, picked: 1 })
+    expect(planCost(plan({ ...bled, pickedId: null }, piran), items, 4)).toEqual({ total: 0, perPerson: 0, picked: 0 })
+  })
+  it('settles a stop once one of its stays is booked', () => {
+    const bled = stop('a', 'Bled', 12, 15, 'x')
+    const items = [option('x', bled, { booked: true }), option('y', bled)]
+    expect(openStops(plan(bled), items)).toEqual([])
+    expect(coverage(trip, plan(bled), items)).toEqual({ gaps: ['2027-06-15', '2027-06-16', '2027-06-17', '2027-06-18'], twice: [] })
+    expect(nextStop(trip, plan(bled), items)).toEqual({ startDate: '2027-06-15', endDate: '2027-06-19' })
+  })
+  it('offers the same nights again when all are covered', () => {
+    const all = stop('a', 'Bled', 12, 19)
+    expect(nextStop(trip, plan(all), [])).toEqual({ startDate: '2027-06-12', endDate: '2027-06-19' })
+    expect(coverage(trip, plan(all, stop('b', 'Piran', 17, 19)), []).twice).toEqual(['2027-06-17', '2027-06-18'])
+  })
+  it('moves the next stop along when it began on the day the last one ended', () => {
+    const stops = [stop('a', 'Bled', 12, 15), stop('b', 'Piran', 15, 19)]
+    expect(moveStop(trip, stops, 'a', '2027-06-12', '2027-06-16')).toEqual([
+      { id: 'a', set: { startDate: '2027-06-12', endDate: '2027-06-16' } }, { id: 'b', set: { startDate: '2027-06-16', endDate: '2027-06-19' } }
+    ])
+    expect(moveStop(trip, [stops[0]!, stop('b', 'Piran', 16, 19)], 'a', '2027-06-12', '2027-06-14')).toHaveLength(1)
+  })
+  it('keeps every stop inside the trip with at least one night', () => {
+    const stops = [stop('a', 'Bled', 12, 15), stop('b', 'Piran', 15, 19)]
+    const moved = moveStop(trip, stops, 'a', '2027-06-11', '2027-06-22')
+    expect(moved.map((m) => m.set)).toEqual([{ startDate: '2027-06-12', endDate: '2027-06-19' }, { startDate: '2027-06-18', endDate: '2027-06-19' }])
+  })
+  it('fills in the search links', () => {
+    const [booking, airbnb] = searchLinks(stop('a', 'Šmarna gora', 12, 15), 8)
+    expect(Object.fromEntries(new URL(booking!.url).searchParams)).toMatchObject({ ss: 'Šmarna gora', checkin: '2027-06-12', checkout: '2027-06-15', group_adults: '8' })
+    expect(airbnb!.url).toContain('adults=8')
+    expect(searchLinks(stop('a', ' ', 12, 15), 8)).toEqual([])
   })
 })

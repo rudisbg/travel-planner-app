@@ -1,5 +1,5 @@
 import { euros, summarise } from '../../../shared/costs'
-import { addDays, dateNumber, dayRange, today, weekday } from '../../../shared/dates'
+import { dateNumber, dayRange, today, weekday } from '../../../shared/dates'
 import { entriesOn, stayName, stayOn, todos } from '../../../shared/plan'
 import type { Trip } from '../../../shared/types'
 import { useApp, useTime } from '../app-context'
@@ -10,7 +10,7 @@ import { Sign } from '../parts/wood'
 const UNEVEN = [4, 14, 0, 10, 2, 12, 6, 0]
 
 export function Overview({ trip }: { trip: Trip }) {
-  const { data, go, editItem } = useApp()
+  const { data, go } = useApp()
   const time = useTime()
   const items = data.items.filter((i) => i.tripId === trip.id)
   const past = trip.endDate < today()
@@ -18,7 +18,7 @@ export function Overview({ trip }: { trip: Trip }) {
   const undated = items.filter((i) => !i.startDate)
   const costs = summarise(trip, items)
   const open = (itemId?: string): void => go({ at: 'trip', id: trip.id, tab: 'calendar', itemId })
-  const addStay = (from: string, to: string): void => editItem(trip, null, { kind: 'stay', startDate: from, endDate: to })
+  const compare = (): void => go({ at: 'trip', id: trip.id, tab: 'stays' })
 
   return (
     <div className="columns">
@@ -47,7 +47,7 @@ export function Overview({ trip }: { trip: Trip }) {
                   <div className="sleep">
                     {day === trip.endDate ? null : stay
                       ? <><small>Sleep in</small><button className="stay" onClick={() => open(stay.id)}>{stayName(stay)}</button></>
-                      : !past && <button className="link-button" onClick={() => addStay(day, addDays(day, 1))}>Add a stay</button>}
+                      : !past && <button className="link-button" onClick={compare}>Find a stay</button>}
                   </div>
                 </div>
               </li>
@@ -67,7 +67,7 @@ export function Overview({ trip }: { trip: Trip }) {
                   <li key={t.key}>
                     <b>{t.title}</b>
                     <div>{t.detail}</div>
-                    <button className="link-button" onClick={() => (t.action.type === 'stay' ? addStay(t.action.from, t.action.to) : open(t.action.itemId))}>{t.action.label}</button>
+                    <button className="link-button" onClick={() => (t.action.type === 'stays' ? compare() : open(t.action.itemId))}>{t.action.label}</button>
                   </li>
                 ))}
               </ul>
@@ -75,23 +75,23 @@ export function Overview({ trip }: { trip: Trip }) {
           </section>
         )}
         <section className="card num">
-          <h2>Cost so far</h2>
-          {costs.total > 0 ? (
+          <h2>Cost so far{trip.people > 1 && ', per person'}</h2>
+          {costs.perPerson > 0 ? (
             <table className="costs">
-              <tbody>{costs.rows.map((r) => <tr key={r.category}><th scope="row">{r.category}</th><td>{euros(r.total)}</td></tr>)}</tbody>
+              <tbody>{costs.rows.map((r) => <tr key={r.category}><th scope="row">{r.category}</th><td>{euros(r.perPerson)}</td></tr>)}</tbody>
               <tfoot>
-                <tr className="total"><th scope="row">Total</th><td>{euros(costs.total)}</td></tr>
-                {trip.people > 1 && <tr className="each"><th scope="row">Per person, {trip.people} going</th><td>{euros(costs.perPerson)}</td></tr>}
+                <tr className="total"><th scope="row">Total</th><td>{euros(costs.perPerson)}</td></tr>
               </tfoot>
             </table>
           ) : <p style={{ marginTop: 6 }}>Booked things with a price add up here.</p>}
+          {trip.people > 1 && costs.staysTotal > 0 && <p className="soft" style={{ marginTop: 8 }}>The booked stays cost {euros(costs.staysTotal)} for the whole group.</p>}
           {costs.planned > 0 && <p className="soft" style={{ marginTop: 8 }}>Planned but not booked: {euros(costs.planned)}</p>}
         </section>
         {undated.length > 0 && (
           <section className="card">
             <h2>Ideas without a day</h2>
             <ul className="lines">
-              {undated.map((i) => <li key={i.id}><button className="link-button" onClick={() => open(i.id)}>{i.title}</button>{i.place && <div>{i.place}</div>}</li>)}
+              {undated.map((i) => <li key={i.id}><button className="link-button" onClick={() => (i.kind === 'stay' ? compare() : open(i.id))}>{i.title}</button>{i.place && <div>{i.place}</div>}</li>)}
             </ul>
           </section>
         )}

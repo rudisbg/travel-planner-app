@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import electronPath from 'electron'
 import { _electron } from 'playwright-core'
 
@@ -65,7 +66,7 @@ await step('starts a trip', async () => {
   await shot('2-trip-form')
   await button('Start planning').click()
   await page.getByRole('heading', { name: 'Lake week' }).waitFor()
-  await page.getByText('Seven nights without a stay').waitFor()
+  await page.getByText('Seven nights without a booked stay').waitFor()
 })
 
 await step('adds with one sentence', async () => {
@@ -83,20 +84,63 @@ await step('adds with one sentence', async () => {
   await page.locator('.event.booked', { hasText: 'Flight from Riga to Oslo' }).waitFor()
 })
 
-await step('splits a stay by nights and people', async () => {
-  await button('Add a stay').first().click()
+await step('compares stays with nothing picked', async () => {
+  const box = page.getByLabel('Add something in one sentence')
+  await box.fill('hotel in Lakeside jun 12-15 €600 for 8')
+  await box.press('Enter')
+  await page.getByText('Hotel in Lakeside added to the Stays tab.').waitFor()
+  await page.getByText('No stay booked yet').waitFor()
+  await button('Open Stays').click()
+  const stop = page.getByRole('region', { name: 'Lakeside' })
+  await stop.getByText('Nothing picked for Lakeside yet.').waitFor()
+  await stop.getByRole('button', { name: 'Add a stay you found' }).click()
   const form = page.getByRole('dialog')
   await form.getByLabel('Name').fill('Guesthouse')
-  await form.getByLabel('Town or area').fill('Lakeside')
-  await form.getByLabel('Leave').fill(`${year}-06-15`)
   await form.getByLabel('Price in euros').fill('480')
   await form.getByText('€480 for 8 people').waitFor()
   await form.getByText('€60 per person, €160 a night for 3 nights, €20 per person a night').waitFor()
-  await form.getByRole('button', { name: 'Booked', exact: true }).click()
+  await form.getByLabel('Rating').fill('8.9 / 10')
+  await form.getByLabel('Payment').selectOption('online')
   await shot('4-stay-form')
-  await form.getByRole('button', { name: 'Add to the trip' }).click()
-  await page.locator('.night', { hasText: 'Lakeside, Guesthouse' }).click()
-  await shot('5-calendar')
+  await form.getByRole('button', { name: 'Add to compare' }).click()
+  await button('Pick Guesthouse').click()
+  await page.locator('.sum', { hasText: '€480' }).getByText('1 of 1 picked').waitFor()
+  await button('Unpick Guesthouse').click()
+  await page.locator('.sum', { hasText: '€0' }).getByText('0 of 1 picked').waitFor()
+  await button('Calendar').click()
+  assert.equal(await page.locator('.night:not(.none)').count(), 0)
+  await button('Stays').click()
+})
+
+await step('compares two plans', async () => {
+  await button('Add the next stay').click()
+  const next = page.getByRole('region', { name: 'New stay' })
+  await next.getByLabel('Place').fill('Fjordtown')
+  await next.getByLabel('Place').press('Enter')
+  await page.getByText('Every night is covered.', { exact: true }).waitFor()
+  await button('Pick Guesthouse').click()
+  await answerDialogs(null, null)
+  await page.getByRole('region', { name: 'Fjordtown' }).getByRole('button', { name: 'Search Booking.com' }).click()
+  assert((await app.evaluate(() => globalThis.opened))[0].includes(`ss=Fjordtown&checkin=${year}-06-15&checkout=${year}-06-19&group_adults=8`))
+  await button('Copy this plan').click()
+  await button('Plan B, €480').waitFor()
+  await page.getByRole('region', { name: 'Lakeside' }).getByRole('button', { name: 'One night more' }).click()
+  await page.getByRole('region', { name: 'Fjordtown' }).getByText('Wed 16 June').or(page.getByRole('region', { name: 'Fjordtown' }).getByText('16 June')).first().waitFor()
+  await page.getByText('The number of nights changed.').waitFor()
+  await shot('5-stays')
+  await button('Remove plan B').click()
+  await button('Plan A, €480').waitFor()
+})
+
+await step('puts a stay in the calendar once it is booked', async () => {
+  await button('Confirm as booked').click()
+  await page.getByRole('region', { name: 'Booked stays' }).getByText('The other option is kept in case you cancel.').waitFor()
+  await button('Not booked after all').click()
+  await button('Confirm as booked').click()
+  await shot('6-stays-booked')
+  await button('Show in the calendar').click()
+  await page.locator('.night', { hasText: 'Lakeside, Guesthouse' }).waitFor()
+  await shot('6-calendar')
 })
 
 await step('attaches and opens a ticket', async () => {
@@ -131,9 +175,10 @@ await step('exports a calendar file', async () => {
 
 await step('shows the overview', async () => {
   await button('Overview').click()
-  await page.getByText('Four nights without a stay').waitFor()
-  await page.getByText('€1,240').waitFor()
-  await page.getByText('€155').waitFor()
+  await page.getByText('Four nights without a booked stay').waitFor()
+  // €60 of the stay and €95 for the flight. The flight is not multiplied by eight.
+  await page.locator('.costs .total', { hasText: '€155' }).waitFor()
+  await page.getByText('The booked stays cost €480 for the whole group.').waitFor()
   await shot('7-overview')
 })
 
@@ -188,10 +233,18 @@ await step('backs up and restores', async () => {
 
 await step('keeps everything after a restart', async () => {
   await button('Larger').click()
+  await page.getByText('What was new in 0.2.0').waitFor()
   await app.close()
+  // As if the last start was on the version before this one.
+  const db = new DatabaseSync(join(home, 'data', 'trips.db'))
+  db.exec(`UPDATE settings SET value = '"0.2.0"' WHERE key = 'seenVersion'`)
+  db.close()
   app = await launch()
   page = await app.firstWindow()
   listen()
+  await page.getByRole('heading', { name: /What's new in/ }).waitFor()
+  await shot('9-patch-notes')
+  await button('Got it').click()
   await page.getByRole('heading', { name: 'Lake week' }).waitFor()
   assert.equal(Math.round((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())) * 100), 115)
   await button('Settings').click()
@@ -213,11 +266,19 @@ await step('shows a sample trip and a long trip', async () => {
   await page.locator('.night', { hasText: 'Zermatt' }).first().waitFor()
   assert.equal(await page.locator('.night', { hasText: 'Zermatt' }).count(), 2)
   await shot('10-long-trip')
+  await page.getByLabel('Add something in one sentence').fill('hotel in Grindelwald aug 2-7 €150 per night')
+  await page.keyboard.press('Enter')
+  await button('Open Stays').click()
+  await page.getByText('Nothing yet for the nights of 11, 12, 13, 14, 15, 16 and 17 August.').waitFor()
+  await shot('10-long-trip-stays')
   await button('All trips').click()
   await shot('11-trips')
   await button('Lake week').first().click()
   await page.setViewportSize({ width: 760, height: 700 })
   await shot('12-small-window')
+  await button('Stays').click()
+  await page.getByRole('region', { name: 'Fjordtown' }).waitFor()
+  await shot('13-small-stays')
 })
 
 await step('had no errors on the way', async () => assert.deepEqual(errors, []))

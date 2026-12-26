@@ -34,6 +34,13 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   changeItem: (id, changes) => store.changeItem(id, changes),
   removeItem: (id) => store.removeItem(id),
   restore: (target, id) => store.restore(target, id),
+  addPlan: (tripId, copyOf) => store.addPlan(tripId, copyOf),
+  removePlan: (id) => store.removePlan(id),
+  addStop: (planId, fields) => store.addStop(planId, fields),
+  changeStops: (changes) => store.changeStops(changes),
+  removeStop: (id) => store.removeStop(id),
+  pickStay: (stopId, itemId) => store.pickStay(stopId, itemId),
+  addOption: (stopId, fields) => store.addOption(stopId, fields).id,
 
   attachTickets: async (itemId) => {
     const { filePaths } = await dialog.showOpenDialog(win!, {
@@ -63,7 +70,7 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
     const { trips, items } = store.snapshot()
     const trip = trips.find((t) => t.id === tripId)
     if (!trip) throw new UserError('That trip is no longer here.')
-    const chosen = items.filter((i) => i.tripId === tripId && i.startDate && (i.booked || !bookedOnly))
+    const chosen = items.filter((i) => i.tripId === tripId && i.startDate && (i.booked || (!bookedOnly && i.kind !== 'stay')))
     if (!chosen.length) throw new UserError(bookedOnly ? 'Nothing is booked yet, so there is nothing to export.' : 'Nothing has a day yet, so there is nothing to export.')
     const { filePath } = await dialog.showSaveDialog(win!, {
       title: 'Save the calendar file', filters: [{ name: 'Calendar file', extensions: ['ics'] }],
@@ -123,6 +130,7 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   undoBatch: (id) => store.undoBatch(id),
   decideProposal: (id, approve) => store.decideProposal(id, approve),
   version: () => app.getVersion(),
+  notesSeen: () => store.changeSettings({ seenVersion: app.getVersion() }),
   updateState: () => updater.state,
   checkForUpdate: () => updater.check(),
   installUpdate: () => updater.install()

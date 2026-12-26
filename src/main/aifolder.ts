@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { split, summarise } from '../shared/costs'
+import { stayCost, summarise } from '../shared/costs'
 import { rangeLabel } from '../shared/dates'
 import { nightBlocks, outsideTrip } from '../shared/plan'
-import type { Item, ItemFields, Trip, TripFields } from '../shared/types'
+import { MAX_PLANS, planLetter } from '../shared/stays'
+import type { Item, ItemFields, Plan, Trip, TripFields } from '../shared/types'
 import { BLANK_ITEM, ITEM_CHECKS, TRIP_CHECKS, itemProblems, pick, problems, tripProblems } from '../shared/validate'
 import guide from './ai-guide.md?raw'
 import type { Store } from './store'
@@ -52,13 +53,14 @@ export class AiFolder {
     writeFileSync(this.at('READ ME FIRST.md'), guide)
     writeFileSync(this.at('CLAUDE.md'), 'Read "READ ME FIRST.md" in this folder before doing anything here.\n')
     const items = this.store.items()
+    const plans = this.store.plans()
     const share = this.store.settings().aiShareReferences
     const names = new Set<string>()
     for (const trip of this.store.trips()) {
       const slug = trip.name.normalize('NFKD').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40) || 'trip'
       const name = `${slug}--${trip.id.slice(0, 8)}.json`
       names.add(name)
-      writeFileSync(this.at('trips', name), JSON.stringify(readable(trip, items.filter((i) => i.tripId === trip.id), share), null, 2) + '\n')
+      writeFileSync(this.at('trips', name), JSON.stringify(readable(trip, items.filter((i) => i.tripId === trip.id), plans.filter((p) => p.tripId === trip.id), share), null, 2) + '\n')
     }
     for (const old of readdirSync(this.at('trips'))) {
       if (COPY_NAME.test(old) && !names.has(old)) rmSync(this.at('trips', old), { force: true })
@@ -125,7 +127,7 @@ export class AiFolder {
   }
 
   private add(entry: Json, batchId: string, report: Report): void {
-    const { type, trip: tripRef, ...fields } = entry
+    const { type, trip: tripRef, plan: letter, ...fields } = entry
     const origin = { source: 'ai', batchId } as const
     if (type === 'trip') {
       const full = { destinations: '', people: 1, timeZone: systemZone(), notes: '', ...fields } as unknown as TripFields
@@ -140,20 +142,32 @@ export class AiFolder {
       return
     }
     if (type !== 'item') throw new Error('"type" must be "trip" or "item"')
-    fail([...problems(ITEM_CHECKS, fields), ...missing(fields, ['kind', 'title'])])
+    fail([...problems(ITEM_CHECKS, fields), ...missing(fields, ['kind', 'title']), ...perPersonOnly(fields.kind, fields)])
     const trip = this.findTrip(tripRef)
     const full = { ...BLANK_ITEM, ...fields } as ItemFields
     fail(itemProblems(full))
     if (outsideTrip(trip, full as Item)) {
       throw new Error(`The dates are outside the trip, which runs from ${rangeLabel(trip.startDate, trip.endDate)}`)
     }
+    const plans = this.store.plans().filter((p) => p.tripId === trip.id)
+    const option = full.kind === 'stay' && !full.booked
+    if (letter !== undefined && !option) throw new Error('"plan" is only for a stay that is not booked')
+    const at = letter === undefined ? 0 : plans.findIndex((_, i) => planLetter(i) === String(letter).toUpperCase())
+    const isNext = letter !== undefined && at < 0 && plans.length < MAX_PLANS && planLetter(plans.length) === String(letter).toUpperCase()
+    if (at < 0 && !isNext) {
+      const more = plans.length < MAX_PLANS ? `, or ${planLetter(plans.length)} to start a new one` : ''
+      throw new Error(`"plan" must be one of ${plans.map((_, i) => planLetter(i)).join(', ')}${more}`)
+    }
+    const plan = plans[at]
+    // The same stay can be an option in several plans.
     const twin = this.store.items().find((i) =>
-      i.tripId === trip.id && i.kind === full.kind && same(i.title, full.title) && i.startDate === full.startDate && i.startTime === full.startTime)
+      i.tripId === trip.id && i.kind === full.kind && same(i.title, full.title) && i.startDate === full.startDate && i.startTime === full.startTime
+      && (!option || !i.stopId || i.booked || plan?.stops.some((s) => s.id === i.stopId)))
     if (twin) {
       report.skipped.push(`${full.title}: already in ${trip.name}, with id ${twin.id}`)
       return
     }
-    const made = this.store.addItem(trip.id, full, origin)
+    const made = this.store.addItem(trip.id, full, origin, isNext ? this.store.addPlan(trip.id) : plan?.id)
     report.added.push({ id: made.id, title: made.title })
   }
 
@@ -172,7 +186,7 @@ export class AiFolder {
         fail(problems(TRIP_CHECKS, set))
         fail(tripProblems({ ...(pick(trip, TRIP_CHECKS) as unknown as TripFields), ...set }))
       } else {
-        fail(problems(ITEM_CHECKS, set))
+        fail([...problems(ITEM_CHECKS, set), ...perPersonOnly(set.kind ?? item!.kind, set)])
         fail(itemProblems({ ...(pick(item!, ITEM_CHECKS) as unknown as ItemFields), ...set }))
       }
     }
@@ -204,31 +218,40 @@ export class AiFolder {
 
 const failed = (file: string, problem: string): Report => ({ file, added: [], waitingForApproval: [], skipped: [], problems: [{ entry: 'file', problem }] })
 const missing = (fields: Json, keys: string[]): string[] => keys.filter((k) => fields[k] === undefined).map((k) => `"${k}" is missing`)
+const perPersonOnly = (kind: unknown, fields: Json): string[] =>
+  kind !== 'stay' && ((fields.basis !== undefined && fields.basis !== 'person') || (fields.people !== undefined && fields.people !== null))
+    ? ['Only a stay is priced for the group. Give the price for one person, and leave out "basis" and "people"'] : []
 function fail(list: string[]): void {
   if (list.length) throw new Error([...new Set(list)].join('. '))
 }
 
 /** What the AI sees of a trip. Booking references stay out unless they are shared in the settings. */
-function readable(trip: Trip, items: Item[], shareReferences: boolean): Json {
+function readable(trip: Trip, items: Item[], plans: Plan[], shareReferences: boolean): Json {
   const costs = summarise(trip, items)
   return {
     id: trip.id,
     ...pick(trip, TRIP_CHECKS),
     summary: {
-      bookedCostEuros: costs.total,
       bookedCostPerPersonEuros: costs.perPerson,
-      plannedCostEuros: costs.planned,
-      nightsWithoutStay: nightBlocks(trip, items).filter((b) => !b.stay).map((b) => ({ arrive: b.from, leave: b.to }))
+      plannedCostPerPersonEuros: costs.planned,
+      bookedStaysForEveryoneEuros: costs.staysTotal,
+      nightsWithoutBookedStay: nightBlocks(trip, items).filter((b) => !b.stay).map((b) => ({ arrive: b.from, leave: b.to }))
     },
+    stayPlans: plans.map((plan, i) => ({
+      plan: planLetter(i),
+      stops: plan.stops.map(({ place, startDate, endDate, lodging, pickedId }) => ({ place, startDate, endDate, lodging, pickedStayId: pickedId }))
+    })),
     items: items.map((item) => {
       const { reference, ...fields } = pick(item, ITEM_CHECKS) as unknown as ItemFields
+      const at = plans.findIndex((p) => p.stops.some((s) => s.id === item.stopId))
       return {
         id: item.id,
         ...fields,
+        ...(item.kind === 'stay' && !item.booked && at >= 0 ? { plan: planLetter(at) } : {}),
         ...(shareReferences ? { reference } : { hasReference: Boolean(reference) }),
         hasTicketFile: item.tickets.length > 0,
         addedByAi: item.source === 'ai',
-        costSplit: split(item, trip.people)
+        ...(item.kind === 'stay' ? { costSplit: stayCost(item, trip.people) } : {})
       }
     })
   }

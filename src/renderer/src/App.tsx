@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { rangeLabel, today } from '../../shared/dates'
-import type { Item, ItemFields, Snapshot, Trip, UpdateState } from '../../shared/types'
+import type { Item, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 import { Context, type AppContext, type Place, type Tab, type Toast } from './app-context'
 import { ItemForm } from './parts/ItemForm'
+import { PatchNotes } from './parts/PatchNotes'
+import { StayForm } from './parts/StayForm'
 import { TripForm } from './parts/TripForm'
 import { Contours } from './parts/wood'
 import { Calendar } from './screens/Calendar'
 import { Overview } from './screens/Overview'
 import { SettingsPage } from './screens/Settings'
+import { Stays } from './screens/Stays'
 import { Trips } from './screens/Trips'
 
-type Form = { type: 'item'; trip: Trip; item: Item | null; start?: Partial<ItemFields> } | { type: 'trip'; trip: Trip | null }
+type Form = { type: 'item'; trip: Trip; item: Item | null } | { type: 'stay'; trip: Trip; stay: Item | null; stop: Stop | null } | { type: 'trip'; trip: Trip | null }
 
 export function App() {
   const [data, setData] = useState<Snapshot | null>(null)
@@ -19,6 +22,7 @@ export function App() {
   const [toast, setToast] = useState<Toast | null>(null)
   const [update, setUpdate] = useState<UpdateState>({ step: 'off' })
   const [later, setLater] = useState(false)
+  const [version, setVersion] = useState<string | null>(null)
 
   const act = useCallback<AppContext['act']>(async (name, ...args) => {
     const result = await window.planner.call(name, ...args)
@@ -40,6 +44,13 @@ export function App() {
     return window.planner.onUpdate(setUpdate)
   }, [act])
 
+  useEffect(() => { void act('version').then((r) => r && setVersion(r.value)) }, [act])
+  // A first start has nothing to compare with, so only an updated copy shows what changed.
+  const seen = data?.settings.seenVersion ?? null
+  const unseen = data !== null && version !== null && seen !== version
+  const updated = unseen && (seen !== null || data.trips.length > 0)
+  useEffect(() => { if (unseen && !updated) void act('notesSeen') }, [act, unseen, updated])
+
   useEffect(() => {
     if (!toast) return
     const timer = setTimeout(() => setToast(null), toast.undo || toast.bad ? 10_000 : 5000)
@@ -52,7 +63,8 @@ export function App() {
 
   const context = useMemo<AppContext | null>(() => data && {
     data, update, act, go: setPlace, say: setToast,
-    editItem: (trip, item, start) => setForm({ type: 'item', trip, item, start }),
+    editItem: (trip, item) => setForm(item?.kind === 'stay' ? { type: 'stay', trip, stay: item, stop: null } : { type: 'item', trip, item }),
+    editStay: (trip, stay, stop) => setForm({ type: 'stay', trip, stay, stop }),
     editTrip: (trip) => setForm({ type: 'trip', trip }),
     removeItem: (item) => void act('removeItem', item.id).then((done) => {
       if (done) setToast({ text: `${item.title} removed.`, undo: () => void act('restore', 'item', item.id) })
@@ -64,7 +76,7 @@ export function App() {
   const trip = place.at === 'trip' ? data.trips.find((t) => t.id === place.id) : undefined
   const now = today()
   const open = data.trips.filter((t) => t.endDate >= now || t.id === trip?.id)
-  const tabs: [Tab, string][] = [['overview', 'Overview'], ['calendar', 'Calendar']]
+  const tabs: [Tab, string][] = [['overview', 'Overview'], ['calendar', 'Calendar'], ['stays', 'Stays']]
 
   return (
     <Context value={context}>
@@ -96,11 +108,13 @@ export function App() {
             </nav>
           </header>
           <main className="page">
-            {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
+            {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
           </main>
         </> : place.at === 'settings' ? <SettingsPage /> : <Trips />}
 
         {form?.type === 'item' && <ItemForm {...form} onClose={() => setForm(null)} onAdded={(itemId) => setPlace((p) => (p.at === 'trip' && p.tab === 'calendar' ? { ...p, itemId } : p))} />}
+        {form?.type === 'stay' && <StayForm {...form} onClose={() => setForm(null)} />}
+        {updated && <PatchNotes since={seen} onClose={() => void act('notesSeen')} />}
         {form?.type === 'trip' && <TripForm trip={form.trip} onClose={() => setForm(null)} />}
         <div role="status">
           {toast && (

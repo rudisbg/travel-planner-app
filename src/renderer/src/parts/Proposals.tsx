@@ -6,7 +6,7 @@ import { useApp } from '../app-context'
 const NAMES: Record<string, string> = {
   title: 'Name', name: 'Name', kind: 'Kind', booked: 'Booked', startDate: 'Day', startTime: 'Time', endDate: 'End day', endTime: 'End time',
   startZone: 'Time zone', endZone: 'Time zone on arrival', place: 'Place', endPlace: 'To', info: 'Notes', reference: 'Reference', link: 'Link',
-  price: 'Price', basis: 'Price is', people: 'People', count: 'Cars', deposit: 'Deposit', destinations: 'Places', timeZone: 'Time zone', notes: 'Notes'
+  price: 'Price', basis: 'Price is', people: 'People', deposit: 'Deposit', rating: 'Rating', payment: 'Payment', destinations: 'Places', timeZone: 'Time zone', notes: 'Notes'
 }
 
 function show(key: string, value: unknown): string {

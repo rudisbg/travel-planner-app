@@ -12,9 +12,20 @@ export const KIND_LABEL: Record<Kind, string> = {
 /** Kinds that go from one place to another and can land in another time zone. */
 export const TRAVEL_KINDS: readonly Kind[] = ['flight', 'train', 'bus', 'ferry', 'drive']
 
-/** What the entered price covers. The rest is always calculated from it. */
-export const BASES = ['total', 'person', 'night', 'day'] as const
+/**
+ * What the entered price covers. Only a stay is shared by the group, so only a
+ * stay has a choice. Everything else is always priced per person.
+ */
+export const BASES = ['total', 'person', 'night'] as const
 export type Basis = (typeof BASES)[number]
+
+export const LODGINGS = ['room', 'camp', 'hut'] as const
+export type Lodging = (typeof LODGINGS)[number]
+export const LODGING_LABEL: Record<Lodging, string> = { room: 'Apartment or hotel', camp: 'Campsite', hut: 'Mountain hut' }
+
+export const PAYMENTS = ['', 'online', 'arrival', 'free'] as const
+export type Payment = (typeof PAYMENTS)[number]
+export const PAYMENT_LABEL: Record<Payment, string> = { '': 'Not noted', online: 'Online', arrival: 'Pay on arrival', free: 'Free' }
 
 export type Source = 'you' | 'ai'
 
@@ -63,12 +74,14 @@ export interface ItemFields {
   link: string
   price: number | null
   basis: Basis
-  /** Number of people sharing this cost. Null means everyone on the trip. */
+  /** Number of people sharing a stay. Null means everyone on the trip, and for anything that is not a stay. */
   people: number | null
-  /** Number of cars. 1 for everything else. */
-  count: number
   /** Shown next to the cost, never added to it. */
   deposit: number | null
+  /** A stay's rating. For a campsite where the car goes, and for a hut how to get there. */
+  rating: string
+  /** How a stay is paid. */
+  payment: Payment
 }
 
 export interface Ticket {
@@ -79,8 +92,36 @@ export interface Ticket {
 
 export interface Item extends ItemFields, Stamped {
   tripId: string
+  /** The stop this stay is an option for. Null for anything else, and for a stay without days. */
+  stopId: string | null
   tickets: Ticket[]
 }
+
+/** Fields of a stop that can be edited. The end day is the day you leave. */
+export interface StopFields {
+  place: string
+  startDate: string
+  endDate: string
+  lodging: Lodging
+}
+
+/** Some nights in one place. Its options are the stays that carry its id. */
+export interface Stop extends StopFields {
+  id: string
+  planId: string
+  /** The option that is chosen for now, or null while undecided. */
+  pickedId: string | null
+}
+
+/** One way to spread the nights of a trip. A trip can have several to compare. */
+export interface Plan {
+  id: string
+  tripId: string
+  stops: Stop[]
+}
+
+/** What can be brought back after it was removed. */
+export type Removable = 'trip' | 'item' | 'plan' | 'stop'
 
 /** One file that an AI chat put in the inbox. */
 export interface Batch {
@@ -110,12 +151,15 @@ export interface Settings {
   aiShareReferences: boolean
   backupFolder: string | null
   lastBackup: string | null
+  /** The version whose patch notes were last shown. */
+  seenVersion: string | null
 }
 
 /** Everything the screens need. It is small, so it is sent whole after each change. */
 export interface Snapshot {
   trips: Trip[]
   items: Item[]
+  plans: Plan[]
   batches: Batch[]
   proposals: Proposal[]
   settings: Settings

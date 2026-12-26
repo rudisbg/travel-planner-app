@@ -1,5 +1,5 @@
 import { isDay, isTime, isZone } from './dates'
-import { BASES, KINDS, type ItemFields, type TripFields } from './types'
+import { BASES, KINDS, LODGINGS, PAYMENTS, type ItemFields, type StopFields, type TripFields } from './types'
 
 // One set of checks for everything that gets saved, whoever sends it: the
 // forms, the one-sentence add or a file from an AI chat.
@@ -39,8 +39,11 @@ export const ITEM_CHECKS: Checks<ItemFields> = {
   startDate: orNull(day), startTime: orNull(time), endDate: orNull(day), endTime: orNull(time),
   startZone: orNull(zone), endZone: orNull(zone),
   place: text(500), endPlace: text(500), info: text(20_000), reference: text(200), link,
-  price: orNull(money), basis: oneOf(BASES), people: orNull(whole(1, 100)), count: whole(1, 50), deposit: orNull(money)
+  price: orNull(money), basis: oneOf(BASES), people: orNull(whole(1, 100)), deposit: orNull(money),
+  rating: text(100), payment: oneOf(PAYMENTS)
 }
+
+export const STOP_CHECKS: Checks<StopFields> = { place: text(500), startDate: day, endDate: day, lodging: oneOf(LODGINGS) }
 
 /** Names every problem with the given fields. An empty list means they can be saved. */
 export function problems<T>(checks: Checks<T>, fields: Record<string, unknown>): string[] {
@@ -78,6 +81,18 @@ export function itemProblems(item: ItemFields): string[] {
   return out
 }
 
+export function stopProblems(stop: StopFields): string[] {
+  const out = problems(STOP_CHECKS, pick(stop, STOP_CHECKS))
+  if (!out.length && stop.endDate <= stop.startDate) out.push('A stay needs at least one night')
+  return out
+}
+
+/** Only a stay is priced for the group. Everything else is per person, whatever was asked for. */
+export function settle<T extends ItemFields>(item: T): T {
+  if (item.kind === 'stay') return { ...item, startTime: null, endTime: null, startZone: null, endZone: null }
+  return { ...item, basis: 'person', people: null, rating: '', payment: '' }
+}
+
 export function pick<T extends object>(from: T, checks: Checks<T>): Record<string, unknown> {
   return Object.fromEntries(Object.keys(checks).map((k) => [k, from[k as keyof T]]))
 }
@@ -85,5 +100,5 @@ export function pick<T extends object>(from: T, checks: Checks<T>): Record<strin
 export const BLANK_ITEM: ItemFields = {
   kind: 'activity', title: '', booked: false, startDate: null, startTime: null, endDate: null, endTime: null,
   startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '', link: '',
-  price: null, basis: 'total', people: null, count: 1, deposit: null
+  price: null, basis: 'total', people: null, deposit: null, rating: '', payment: ''
 }

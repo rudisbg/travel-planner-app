@@ -3,6 +3,7 @@ import { shortDay } from '../../../shared/dates'
 import type { UpdateState } from '../../../shared/types'
 import { useApp } from '../app-context'
 import { Choices } from '../parts/controls'
+import { NOTES, NotesList } from '../parts/PatchNotes'
 import { SignHeading } from '../parts/wood'
 
 const YES_NO = [['yes', 'On'], ['no', 'Off']] as const
@@ -99,6 +100,7 @@ export function SettingsPage() {
             ? <button className="plank-button" onClick={() => void act('installUpdate')}>Restart and update</button>
             : update.step !== 'off' && <button className="plain-button" disabled={update.step === 'checking' || update.step === 'downloading'} onClick={() => void act('checkForUpdate')}>Check for a new version</button>}
         </div>
+        {NOTES.map((n) => <details key={n.version} className="setting"><summary>What was new in {n.version}</summary><NotesList notes={n} /></details>)}
         <p className="soft">Cover photos from the Ubuntu wallpapers, cropped. CC BY-SA 4.0: hills by arman1992, fjord by madsrh, green lake by Uday Nakade, Mount Fuji by João Amaral, river houses by Keanu Kerr, larches by mendhak. CC BY 2.0: canyon by Rihards Vilks, poppies by Γιωργος Αργυροπουλος. Lettering: National Park, SIL Open Font License.</p>
       </section>
     </main>

@@ -1,0 +1,85 @@
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run installer
+      - name: Click through the packaged app
+        run: node tests/app/run.mjs
+        env:
+          PLANNER_EXE: ${{ github.workspace }}\dist\win-unpacked\Travel planner.exe
+          SHOTS: ${{ github.workspace }}\shots
+      - name: Make a newer build to update to
+        # PowerShell would split "-c.name=value" at the dot.
+        shell: bash
+        run: npx electron-builder --win --x64 --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist-next
+      - name: Install this version and let it update itself
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\Travel-planner-setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\travel-planner\Travel planner.exe'
+          if (-not (Test-Path $exe)) { throw "Not installed at $exe" }
+          node tests/app/update.mjs $exe dist-next 99.0.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Travel-planner-setup
+          path: |
+            dist/Travel-planner-setup-*.exe
+            dist/Travel-planner-setup-*.exe.blockmap
+            dist/latest.yml
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          retention-days: 7
+          if-no-files-found: ignore
+
+  release:
+    if: github.event_name == 'push'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Travel-planner-setup
+      - name: Publish this version unless it is already out
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "$version is already released"
+          else
+            # latest.yml is what installed copies read to find this version.
+            gh release create "$version" Travel-planner-setup-*.exe Travel-planner-setup-*.blockmap latest.yml --target "$GITHUB_SHA" --title "Travel planner $version" \
+              --notes "Installed copies update by themselves. For a new computer, download the setup file ending in .exe and double-click it. If Windows says it protected your PC, choose More info, then Run anyway."
+          fi

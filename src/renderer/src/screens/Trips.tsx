@@ -1,0 +1,68 @@
+import { euros, summarise } from '../../../shared/costs'
+import { rangeLabel, today } from '../../../shared/dates'
+import { stayOn, tripNights } from '../../../shared/plan'
+import type { Trip } from '../../../shared/types'
+import { coverUrl, useApp } from '../app-context'
+import { Proposals } from '../parts/Proposals'
+import { SignHeading } from '../parts/wood'
+import { addSampleTrip } from '../sample'
+
+export function Trips() {
+  const { data, act, go, editTrip } = useApp()
+  const now = today()
+  const planned = data.trips.filter((t) => t.endDate >= now)
+  const past = data.trips.filter((t) => t.endDate < now).reverse()
+  const sample = async (): Promise<void> => {
+    const id = await addSampleTrip(act)
+    if (id) go({ at: 'trip', id, tab: 'overview' })
+  }
+  return <>
+    <header className="bar">
+      <h1>Your trips</h1>
+      {data.trips.length > 0 && <button className="plank-button push" onClick={() => editTrip(null)}>Start a new trip</button>}
+    </header>
+    <main className="page stack">
+      <Proposals />
+      {!data.trips.length && (
+        <section className="card welcome">
+          <h2>Where to first?</h2>
+          <p style={{ margin: '8px 0 18px' }}>Start a trip with a name and dates, then add flights, stays and plans to it. Everything is saved on this computer.</p>
+          <div className="row">
+            <button className="plank-button" onClick={() => editTrip(null)}>Start your first trip</button>
+            <button className="plain-button" onClick={() => void sample()}>Look around a sample trip</button>
+          </div>
+        </section>
+      )}
+      {planned.length > 0 && <>
+        <SignHeading>Planning now</SignHeading>
+        <div className="trip-grid">{planned.map((t) => <TripCard key={t.id} trip={t} />)}</div>
+      </>}
+      {past.length > 0 && <>
+        <SignHeading flip>Past trips</SignHeading>
+        <div className="trip-grid">{past.map((t) => <TripCard key={t.id} trip={t} past />)}</div>
+      </>}
+    </main>
+  </>
+}
+
+function TripCard({ trip, past = false }: { trip: Trip; past?: boolean }) {
+  const { data, go } = useApp()
+  const items = data.items.filter((i) => i.tripId === trip.id)
+  const nights = tripNights(trip)
+  const slept = nights.filter((n) => stayOn(items, n)).length
+  const { total, perPerson } = summarise(trip, items)
+  const stays = !nights.length ? 'A day trip' : slept === nights.length ? 'Every night has a stay' : slept ? `${slept} of ${nights.length} nights have a stay` : 'No stays yet'
+  return (
+    <article className={'card trip-card' + (past ? ' small' : '')}>
+      <img src={coverUrl(trip.cover)} alt="" />
+      <div className="body">
+        <h3><button onClick={() => go({ at: 'trip', id: trip.id, tab: 'overview' })}>{trip.name}</button></h3>
+        <div className="dates">{rangeLabel(trip.startDate, trip.endDate)}</div>
+        <div className="facts num">
+          {!past && <div>{stays}</div>}
+          <div>{total ? `${euros(total)}${past ? '' : ' so far'}${trip.people > 1 ? `, ${euros(perPerson)} per person` : ''}` : 'Nothing spent yet'}</div>
+        </div>
+      </div>
+    </article>
+  )
+}

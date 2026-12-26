@@ -1,0 +1,235 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { split, summarise } from '../shared/costs'
+import { rangeLabel } from '../shared/dates'
+import { nightBlocks, outsideTrip } from '../shared/plan'
+import type { Item, ItemFields, Trip, TripFields } from '../shared/types'
+import { BLANK_ITEM, ITEM_CHECKS, TRIP_CHECKS, itemProblems, pick, problems, tripProblems } from '../shared/validate'
+import guide from './ai-guide.md?raw'
+import type { Store } from './store'
+
+const MAX_BYTES = 2_000_000
+const COPY_NAME = /--[0-9a-f]{8}\.json$/
+
+export interface ImportResult {
+  added: number
+  waiting: number
+  problems: number
+}
+
+interface Report {
+  file: string
+  added: { id: string; title: string }[]
+  waitingForApproval: string[]
+  skipped: string[]
+  problems: { entry: string; problem: string }[]
+}
+
+type Json = Record<string, unknown>
+const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
+const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
+const systemZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
+
+/**
+ * The folder an AI chat can read and write. It gets a guide and readable
+ * copies of the trips, and it leaves files in "inbox". The database itself
+ * stays out of its reach.
+ */
+export class AiFolder {
+  /** Size and time of inbox files at the last look, to skip files still being written. */
+  private seen = new Map<string, string>()
+
+  constructor(private store: Store, readonly folder: string) {}
+
+  private at(...parts: string[]): string {
+    return join(this.folder, ...parts)
+  }
+
+  /** Writes the guide and a fresh copy of every trip. */
+  write(): void {
+    for (const sub of ['trips', 'inbox', 'results', 'done']) mkdirSync(this.at(sub), { recursive: true })
+    writeFileSync(this.at('READ ME FIRST.md'), guide)
+    writeFileSync(this.at('CLAUDE.md'), 'Read "READ ME FIRST.md" in this folder before doing anything here.\n')
+    const items = this.store.items()
+    const share = this.store.settings().aiShareReferences
+    const names = new Set<string>()
+    for (const trip of this.store.trips()) {
+      const slug = trip.name.normalize('NFKD').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40) || 'trip'
+      const name = `${slug}--${trip.id.slice(0, 8)}.json`
+      names.add(name)
+      writeFileSync(this.at('trips', name), JSON.stringify(readable(trip, items.filter((i) => i.tripId === trip.id), share), null, 2) + '\n')
+    }
+    for (const old of readdirSync(this.at('trips'))) {
+      if (COPY_NAME.test(old) && !names.has(old)) rmSync(this.at('trips', old), { force: true })
+    }
+  }
+
+  /** Takes in every finished file from the inbox. Call it every few seconds. */
+  scan(): ImportResult | null {
+    const inbox = this.at('inbox')
+    if (!existsSync(inbox)) return null
+    const total: ImportResult = { added: 0, waiting: 0, problems: 0 }
+    let any = false
+    const now = new Map<string, string>()
+    for (const file of readdirSync(inbox)) {
+      if (!file.toLowerCase().endsWith('.json')) continue
+      const info = lstatSync(this.at('inbox', file), { throwIfNoEntry: false })
+      if (!info?.isFile()) continue
+      const state = `${info.size} ${info.mtimeMs}`
+      if (this.seen.get(file) !== state) { now.set(file, state); continue }
+      const report = info.size > MAX_BYTES ? failed(file, 'The file is larger than 2 MB. Split it up') : this.read(file)
+      this.finish(file, report)
+      any = true
+      total.added += report.added.length
+      total.waiting += report.waitingForApproval.length
+      total.problems += report.problems.length
+    }
+    this.seen = now
+    return any ? total : null
+  }
+
+  private read(file: string): Report {
+    let data: unknown
+    try {
+      data = JSON.parse(readFileSync(this.at('inbox', file), 'utf8').replace(/^\uFEFF/, ''))
+    } catch (error) {
+      return failed(file, `This is not valid JSON: ${(error as Error).message}`)
+    }
+    if (!isObject(data)) return failed(file, 'The file must hold one object with "add", "change" or "remove"')
+    const report: Report = { file, added: [], waitingForApproval: [], skipped: [], problems: [] }
+    for (const key of Object.keys(data)) {
+      if (!['add', 'change', 'remove'].includes(key)) report.problems.push({ entry: key, problem: 'Only "add", "change" and "remove" are understood' })
+      else if (!Array.isArray(data[key])) report.problems.push({ entry: key, problem: 'must be a list' })
+    }
+    const list = (key: string): unknown[] => (Array.isArray(data[key]) ? (data[key] as unknown[]) : [])
+    this.store.transaction(() => {
+      const batch = randomUUID()
+      this.store.addBatch(batch, file, 0)
+      list('add').forEach((entry, i) => this.attempt(report, `add[${i}]`, entry, (e) => this.add(e, batch, report)))
+      list('change').forEach((entry, i) => this.attempt(report, `change[${i}]`, entry, (e) => this.propose('change', e, batch, report)))
+      list('remove').forEach((entry, i) => this.attempt(report, `remove[${i}]`, entry, (e) => this.propose('remove', e, batch, report)))
+      this.store.closeBatch(batch, report.added.length, report.waitingForApproval.length > 0)
+    })
+    return report
+  }
+
+  private attempt(report: Report, where: string, entry: unknown, work: (entry: Json) => void): void {
+    try {
+      if (!isObject(entry)) throw new Error('must be an object')
+      work(entry)
+    } catch (error) {
+      const label = isObject(entry) ? (entry.title ?? entry.name ?? entry.id) : null
+      report.problems.push({ entry: typeof label === 'string' ? `${where} "${label.slice(0, 80)}"` : where, problem: (error as Error).message })
+    }
+  }
+
+  private add(entry: Json, batchId: string, report: Report): void {
+    const { type, trip: tripRef, ...fields } = entry
+    const origin = { source: 'ai', batchId } as const
+    if (type === 'trip') {
+      const full = { destinations: '', people: 1, timeZone: systemZone(), notes: '', ...fields } as unknown as TripFields
+      fail([...problems(TRIP_CHECKS, fields), ...missing(fields, ['name', 'startDate', 'endDate'])])
+      fail(tripProblems(full))
+      if (this.store.trips().some((t) => same(t.name, full.name) && t.startDate === full.startDate)) {
+        report.skipped.push(`${full.name}: this trip is already in the app`)
+        return
+      }
+      const made = this.store.addTrip(full, origin)
+      report.added.push({ id: made.id, title: made.name })
+      return
+    }
+    if (type !== 'item') throw new Error('"type" must be "trip" or "item"')
+    fail([...problems(ITEM_CHECKS, fields), ...missing(fields, ['kind', 'title'])])
+    const trip = this.findTrip(tripRef)
+    const full = { ...BLANK_ITEM, ...fields } as ItemFields
+    fail(itemProblems(full))
+    if (outsideTrip(trip, full as Item)) {
+      throw new Error(`The dates are outside the trip, which runs from ${rangeLabel(trip.startDate, trip.endDate)}`)
+    }
+    const twin = this.store.items().find((i) =>
+      i.tripId === trip.id && i.kind === full.kind && same(i.title, full.title) && i.startDate === full.startDate && i.startTime === full.startTime)
+    if (twin) {
+      report.skipped.push(`${full.title}: already in ${trip.name}, with id ${twin.id}`)
+      return
+    }
+    const made = this.store.addItem(trip.id, full, origin)
+    report.added.push({ id: made.id, title: made.title })
+  }
+
+  private propose(action: 'change' | 'remove', entry: Json, batchId: string, report: Report): void {
+    const { id, set, ...rest } = entry
+    fail(Object.keys(rest).map((k) => `"${k}" is not understood here. Put new values inside "set"`))
+    const trip = this.store.trips().find((t) => t.id === id)
+    const item = this.store.items().find((i) => i.id === id)
+    if (typeof id !== 'string' || !(trip || item)) throw new Error('No trip or item has this "id". Use the ids from the files in "trips"')
+    const title = trip?.name ?? item!.title
+    let changes: Json = {}
+    if (action === 'change') {
+      if (!isObject(set) || !Object.keys(set).length) throw new Error('"set" must hold the fields to change')
+      changes = set
+      if (trip) {
+        fail(problems(TRIP_CHECKS, set))
+        fail(tripProblems({ ...(pick(trip, TRIP_CHECKS) as unknown as TripFields), ...set }))
+      } else {
+        fail(problems(ITEM_CHECKS, set))
+        fail(itemProblems({ ...(pick(item!, ITEM_CHECKS) as unknown as ItemFields), ...set }))
+      }
+    }
+    this.store.addProposal(batchId, { action, target: trip ? 'trip' : 'item', targetId: id, set: changes })
+    report.waitingForApproval.push(action === 'remove' ? `Remove ${title}` : `Change ${title}: ${Object.keys(changes).join(', ')}`)
+  }
+
+  private findTrip(ref: unknown): Trip {
+    if (typeof ref !== 'string' || !ref) throw new Error('"trip" must be the id or the exact name of a trip')
+    const trips = this.store.trips()
+    const byId = trips.find((t) => t.id === ref)
+    if (byId) return byId
+    const named = trips.filter((t) => same(t.name, ref))
+    if (named.length > 1) throw new Error(`Several trips are called "${ref}". Use the id instead`)
+    if (!named[0]) throw new Error(`There is no trip called "${ref}". The trips are: ${trips.map((t) => t.name).join(', ') || 'none yet'}`)
+    return named[0]
+  }
+
+  /** Writes what happened next to the inbox and moves the file out of it. */
+  private finish(file: string, report: Report): void {
+    const when = new Date().toISOString()
+    mkdirSync(this.at('results'), { recursive: true })
+    mkdirSync(this.at('done'), { recursive: true })
+    const base = file.replace(/\.json$/i, '')
+    writeFileSync(this.at('results', `${base}.result.json`), JSON.stringify({ ...report, processedAt: when }, null, 2) + '\n')
+    renameSync(this.at('inbox', file), this.at('done', `${when.replace(/[:.]/g, '-')} ${file}`))
+  }
+}
+
+const failed = (file: string, problem: string): Report => ({ file, added: [], waitingForApproval: [], skipped: [], problems: [{ entry: 'file', problem }] })
+const missing = (fields: Json, keys: string[]): string[] => keys.filter((k) => fields[k] === undefined).map((k) => `"${k}" is missing`)
+function fail(list: string[]): void {
+  if (list.length) throw new Error([...new Set(list)].join('. '))
+}
+
+/** What the AI sees of a trip. Booking references stay out unless they are shared in the settings. */
+function readable(trip: Trip, items: Item[], shareReferences: boolean): Json {
+  const costs = summarise(trip, items)
+  return {
+    id: trip.id,
+    ...pick(trip, TRIP_CHECKS),
+    summary: {
+      bookedCostEuros: costs.total,
+      bookedCostPerPersonEuros: costs.perPerson,
+      plannedCostEuros: costs.planned,
+      nightsWithoutStay: nightBlocks(trip, items).filter((b) => !b.stay).map((b) => ({ arrive: b.from, leave: b.to }))
+    },
+    items: items.map((item) => {
+      const { reference, ...fields } = pick(item, ITEM_CHECKS) as unknown as ItemFields
+      return {
+        id: item.id,
+        ...fields,
+        ...(shareReferences ? { reference } : { hasReference: Boolean(reference) }),
+        hasTicketFile: item.tickets.length > 0,
+        addedByAi: item.source === 'ai',
+        costSplit: split(item, trip.people)
+      }
+    })
+  }
+}

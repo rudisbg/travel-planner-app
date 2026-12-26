@@ -1,0 +1,312 @@
+import { randomUUID } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { extname, join } from 'node:path'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import type { Batch, Item, ItemFields, Proposal, Settings, Snapshot, Source, Ticket, Trip, TripFields } from '../shared/types'
+import { BLANK_ITEM, ITEM_CHECKS, TRIP_CHECKS, itemProblems, tripProblems } from '../shared/validate'
+
+/** A problem worth showing to the person in its own words. */
+export class UserError extends Error {}
+
+/** Each entry moves the database one version up. Never change one that has shipped; add a new one. */
+const MIGRATIONS = [
+  `CREATE TABLE trips (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, startDate TEXT NOT NULL, endDate TEXT NOT NULL,
+     destinations TEXT NOT NULL, people INTEGER NOT NULL, timeZone TEXT NOT NULL, notes TEXT NOT NULL,
+     cover TEXT NOT NULL, source TEXT NOT NULL, batchId TEXT,
+     createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT
+   ) STRICT;
+   CREATE TABLE items (
+     id TEXT PRIMARY KEY, tripId TEXT NOT NULL REFERENCES trips(id), kind TEXT NOT NULL, title TEXT NOT NULL,
+     booked INTEGER NOT NULL, startDate TEXT, startTime TEXT, endDate TEXT, endTime TEXT, startZone TEXT, endZone TEXT,
+     place TEXT NOT NULL, endPlace TEXT NOT NULL, info TEXT NOT NULL, reference TEXT NOT NULL, link TEXT NOT NULL,
+     price REAL, basis TEXT NOT NULL, people INTEGER, count INTEGER NOT NULL, deposit REAL,
+     source TEXT NOT NULL, batchId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT
+   ) STRICT;
+   CREATE INDEX items_by_trip ON items(tripId);
+   CREATE TABLE tickets (id TEXT PRIMARY KEY, itemId TEXT NOT NULL REFERENCES items(id), name TEXT NOT NULL, file TEXT NOT NULL) STRICT;
+   CREATE TABLE batches (id TEXT PRIMARY KEY, file TEXT NOT NULL, createdAt TEXT NOT NULL, added INTEGER NOT NULL, undone INTEGER NOT NULL) STRICT;
+   CREATE TABLE proposals (
+     id TEXT PRIMARY KEY, batchId TEXT NOT NULL REFERENCES batches(id), createdAt TEXT NOT NULL,
+     action TEXT NOT NULL, target TEXT NOT NULL, targetId TEXT NOT NULL, changes TEXT NOT NULL
+   ) STRICT;
+   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`
+]
+
+const DEFAULTS: Settings = {
+  time24: true, textSize: 100, strongContrast: false,
+  aiFolder: null, aiShareReferences: false, backupFolder: null, lastBackup: null
+}
+const COVERS = ['preset:hills', 'preset:fjord', 'preset:lake', 'preset:larches', 'preset:fuji', 'preset:canyon', 'preset:edinburgh', 'preset:poppies']
+
+type Row = Record<string, SQLInputValue>
+type Origin = { source: Source; batchId: string | null }
+const YOU: Origin = { source: 'you', batchId: null }
+
+const TRIP_KEYS = Object.keys(TRIP_CHECKS) as (keyof TripFields)[]
+const ITEM_KEYS = Object.keys(ITEM_CHECKS) as (keyof ItemFields)[]
+const only = <K extends string>(from: Partial<Record<K, unknown>>, keys: K[]): Row =>
+  Object.fromEntries(keys.filter((k) => from[k] !== undefined).map((k) => {
+    const v = from[k]
+    return [k, (typeof v === 'boolean' ? Number(v) : v) as SQLInputValue]
+  }))
+
+/** Holds all trip data: one SQLite file, with tickets and cover photos beside it. */
+export class Store {
+  private db!: DatabaseSync
+
+  constructor(readonly folder: string) {
+    this.open()
+  }
+
+  open(): void {
+    for (const sub of ['tickets', 'covers']) mkdirSync(join(this.folder, sub), { recursive: true })
+    this.db = new DatabaseSync(this.dbFile)
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+    const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
+    if (version > MIGRATIONS.length) {
+      this.db.close()
+      throw new UserError('This trip data was saved by a newer version of the app. Install the newest version to open it.')
+    }
+    MIGRATIONS.slice(version).forEach((sql, i) => {
+      this.transaction(() => {
+        this.db.exec(sql)
+        this.db.exec(`PRAGMA user_version = ${version + i + 1}`)
+      })
+    })
+  }
+
+  close(): void {
+    this.db.close()
+  }
+
+  get dbFile(): string {
+    return join(this.folder, 'trips.db')
+  }
+
+  transaction<T>(work: () => T): T {
+    this.db.exec('BEGIN')
+    try {
+      const value = work()
+      this.db.exec('COMMIT')
+      return value
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private all<T>(sql: string, ...values: SQLInputValue[]): T[] {
+    return this.db.prepare(sql).all(...values) as T[]
+  }
+
+  private insert(table: string, row: Row): void {
+    const keys = Object.keys(row)
+    this.db.prepare(`INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...Object.values(row))
+  }
+
+  private update(table: string, id: string, row: Row): void {
+    const keys = Object.keys(row)
+    this.db.prepare(`UPDATE ${table} SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).run(...Object.values(row), id)
+  }
+
+  // ---------- reading ----------
+
+  trips(): Trip[] {
+    return this.all<Trip & { deletedAt: null }>('SELECT * FROM trips WHERE deletedAt IS NULL ORDER BY startDate, createdAt')
+      .map(({ deletedAt: _, ...trip }) => trip)
+  }
+
+  items(): Item[] {
+    const tickets = new Map<string, Ticket[]>()
+    for (const { id, itemId, name } of this.all<Ticket>('SELECT id, itemId, name FROM tickets ORDER BY rowid')) {
+      tickets.set(itemId, [...(tickets.get(itemId) ?? []), { id, itemId, name }])
+    }
+    return this.all<Omit<Item, 'booked' | 'tickets'> & { booked: number; deletedAt: null }>(
+      `SELECT items.* FROM items JOIN trips ON trips.id = items.tripId
+       WHERE items.deletedAt IS NULL AND trips.deletedAt IS NULL
+       ORDER BY items.startDate IS NULL, items.startDate, items.startTime IS NULL, items.startTime, items.createdAt`
+    ).map(({ deletedAt: _, ...item }) => ({ ...item, booked: Boolean(item.booked), tickets: tickets.get(item.id) ?? [] }))
+  }
+
+  settings(): Settings {
+    const saved = Object.fromEntries(this.all<{ key: string; value: string }>('SELECT * FROM settings').map((s) => [s.key, JSON.parse(s.value)]))
+    return { ...DEFAULTS, ...saved }
+  }
+
+  snapshot(): Snapshot {
+    return {
+      trips: this.trips(),
+      items: this.items(),
+      batches: this.all<Omit<Batch, 'undone'> & { undone: number }>('SELECT * FROM batches ORDER BY createdAt DESC, rowid DESC LIMIT 50')
+        .map((b) => ({ ...b, undone: Boolean(b.undone) })),
+      proposals: this.proposals(),
+      settings: this.settings()
+    }
+  }
+
+  proposals(): Proposal[] {
+    return this.all<Omit<Proposal, 'set'> & { changes: string }>('SELECT * FROM proposals ORDER BY createdAt, rowid')
+      .map(({ changes, ...p }) => ({ ...p, set: JSON.parse(changes) }))
+  }
+
+  private trip(id: string): Trip {
+    const found = this.trips().find((t) => t.id === id)
+    if (!found) throw new UserError('That trip is no longer here.')
+    return found
+  }
+
+  private item(id: string): Item {
+    const found = this.items().find((i) => i.id === id)
+    if (!found) throw new UserError('That is no longer in the trip.')
+    return found
+  }
+
+  // ---------- trips and items ----------
+
+  addTrip(fields: TripFields, origin: Origin = YOU): Trip {
+    refuse(tripProblems(fields))
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    const cover = COVERS[this.all<{ n: number }>('SELECT count(*) AS n FROM trips')[0]!.n % COVERS.length]!
+    this.insert('trips', { id, ...only(fields, TRIP_KEYS), name: fields.name.trim(), cover, ...origin, createdAt: now, updatedAt: now })
+    return this.trip(id)
+  }
+
+  changeTrip(id: string, changes: Partial<TripFields>): void {
+    const next = { ...this.trip(id), ...changes }
+    refuse(tripProblems(next))
+    this.update('trips', id, { ...only(changes, TRIP_KEYS), updatedAt: new Date().toISOString() })
+  }
+
+  removeTrip(id: string): void {
+    this.trip(id)
+    this.update('trips', id, { deletedAt: new Date().toISOString() })
+  }
+
+  addItem(tripId: string, fields: Partial<ItemFields>, origin: Origin = YOU): Item {
+    this.trip(tripId)
+    const full = { ...BLANK_ITEM, ...fields }
+    refuse(itemProblems(full))
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    this.insert('items', { id, tripId, ...only(full, ITEM_KEYS), title: full.title.trim(), ...origin, createdAt: now, updatedAt: now })
+    return this.item(id)
+  }
+
+  changeItem(id: string, changes: Partial<ItemFields>): void {
+    const next = { ...this.item(id), ...changes }
+    refuse(itemProblems(next))
+    this.update('items', id, { ...only(changes, ITEM_KEYS), updatedAt: new Date().toISOString() })
+  }
+
+  removeItem(id: string): void {
+    this.item(id)
+    this.update('items', id, { deletedAt: new Date().toISOString() })
+  }
+
+  /** Brings back something that was just removed. */
+  restore(target: 'trip' | 'item', id: string): void {
+    this.update(target === 'trip' ? 'trips' : 'items', id, { deletedAt: null })
+  }
+
+  // ---------- files ----------
+
+  addTicket(itemId: string, source: string, name: string): void {
+    this.item(itemId)
+    const id = randomUUID()
+    const file = id + extname(name).toLowerCase()
+    copyFileSync(source, join(this.folder, 'tickets', file))
+    this.insert('tickets', { id, itemId, name, file })
+    this.update('items', itemId, { updatedAt: new Date().toISOString() })
+  }
+
+  ticketFile(id: string): string {
+    const found = this.all<{ file: string }>('SELECT file FROM tickets WHERE id = ?', id)[0]
+    const path = found && join(this.folder, 'tickets', found.file)
+    if (!path || !existsSync(path)) throw new UserError('That ticket file is missing from the data folder.')
+    return path
+  }
+
+  removeTicket(id: string): void {
+    const found = this.all<{ file: string }>('SELECT file FROM tickets WHERE id = ?', id)[0]
+    if (!found) return
+    this.db.prepare('DELETE FROM tickets WHERE id = ?').run(id)
+    rmSync(join(this.folder, 'tickets', found.file), { force: true })
+  }
+
+  setCover(tripId: string, cover: string): void {
+    const old = this.trip(tripId).cover
+    this.update('trips', tripId, { cover, updatedAt: new Date().toISOString() })
+    if (old !== cover && old.startsWith('file:')) rmSync(join(this.folder, 'covers', old.slice(5)), { force: true })
+  }
+
+  changeSettings(changes: Partial<Settings>): void {
+    for (const [key, value] of Object.entries(changes)) {
+      if (!Object.hasOwn(DEFAULTS, key)) throw new UserError(`Unknown setting: ${key}`)
+      this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value))
+    }
+  }
+
+  // ---------- additions from an AI chat ----------
+
+  addBatch(id: string, file: string, added: number): void {
+    this.insert('batches', { id, file, createdAt: new Date().toISOString(), added, undone: 0 })
+  }
+
+  /** Notes how many things were added, or forgets the batch if nothing came of it. */
+  closeBatch(id: string, added: number, hasProposals: boolean): void {
+    if (added || hasProposals) this.update('batches', id, { added })
+    else this.db.prepare('DELETE FROM batches WHERE id = ?').run(id)
+  }
+
+  addProposal(batchId: string, p: Pick<Proposal, 'action' | 'target' | 'targetId' | 'set'>): void {
+    this.insert('proposals', {
+      id: randomUUID(), batchId, createdAt: new Date().toISOString(),
+      action: p.action, target: p.target, targetId: p.targetId, changes: JSON.stringify(p.set)
+    })
+  }
+
+  decideProposal(id: string, approve: boolean): void {
+    const p = this.proposals().find((x) => x.id === id)
+    if (!p) throw new UserError('That suggestion has already been handled.')
+    this.transaction(() => {
+      if (approve) {
+        if (p.action === 'remove') p.target === 'trip' ? this.removeTrip(p.targetId) : this.removeItem(p.targetId)
+        else if (p.target === 'trip') this.changeTrip(p.targetId, p.set)
+        else this.changeItem(p.targetId, p.set)
+      }
+      this.db.prepare('DELETE FROM proposals WHERE id = ?').run(id)
+    })
+  }
+
+  /**
+   * Takes back everything one AI file added. Anything edited since then is
+   * kept, because it holds the person's own work. Returns how many were kept.
+   */
+  undoBatch(id: string): number {
+    return this.transaction(() => {
+      const now = new Date().toISOString()
+      const untouched = `batchId = ? AND deletedAt IS NULL AND updatedAt = createdAt`
+      this.db.prepare(`UPDATE items SET deletedAt = ? WHERE ${untouched}`).run(now, id)
+      this.db.prepare(
+        `UPDATE trips SET deletedAt = ? WHERE ${untouched}
+         AND NOT EXISTS (SELECT 1 FROM items WHERE items.tripId = trips.id AND items.deletedAt IS NULL)`
+      ).run(now, id)
+      this.db.prepare('DELETE FROM proposals WHERE batchId = ?').run(id)
+      this.update('batches', id, { undone: 1 })
+      const left = (table: string): number =>
+        this.all<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE batchId = ? AND deletedAt IS NULL`, id)[0]!.n
+      return left('items') + left('trips')
+    })
+  }
+
+  /** Writes a complete copy of the database, safe to do while the app is running. */
+  copyDatabase(to: string): void {
+    this.db.prepare('VACUUM INTO ?').run(to)
+  }
+}
+
+function refuse(list: string[]): void {
+  if (list.length) throw new UserError(list.map((p) => p + '.').join(' '))
+}

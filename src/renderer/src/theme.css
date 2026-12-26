@@ -1,0 +1,54 @@
+/* Every colour, letter shape and button shape of the current look. A second
+   style is another block like this one. */
+:root {
+  --font: 'National Park', 'Segoe UI', sans-serif;
+
+  --ground: #b9cb9f;
+  --ground-line: #9bb27e;
+  --bar: #4a6238;
+  --bar-deep: #394d2a;
+  --bar-text: #ffffff;
+  --bar-mark: #ffe08a;
+
+  --wood: #84502c;
+  --wood-dark: #532c12;
+  --wood-post: #5f3518;
+  --wood-text: #fff0d6;
+
+  --card: #fffaf0;
+  --card-line: #dccfb4;
+  --text: #1c1c14;
+  --text-soft: #5d4d32;
+  --link: #8a3410;
+  --booked: #33491f;
+  --leaf: #dfe8d0;
+  --leaf-text: #26371a;
+  --warn: #8f2a10;
+
+  --plain-button: #fff8e8;
+  --plain-button-on-card: #f1e4c6;
+  --plain-button-edge: #cdbb94;
+  --plain-button-text: #2e1b0a;
+  --field: #ffffff;
+
+  --round: 6px;
+  --button-round: 5px;
+}
+
+:root[data-contrast='strong'] {
+  --ground: #d3dfc2;
+  --ground-line: transparent;
+  --bar: #2b3d1e;
+  --bar-deep: #1b2812;
+  --wood: #5a3216;
+  --wood-dark: #2b1506;
+  --wood-text: #ffffff;
+  --card: #ffffff;
+  --card-line: #6d6350;
+  --text: #000000;
+  --text-soft: #2e2719;
+  --link: #6b2204;
+  --booked: #1d3010;
+  --plain-button-edge: #6d5a34;
+  --plain-button-text: #000000;
+}

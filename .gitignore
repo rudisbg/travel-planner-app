@@ -1,0 +1,16 @@
+node_modules/
+out/
+dist/
+dist-next/
+*.log
+.DS_Store
+Thumbs.db
+
+# Trip data never belongs in the repository.
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.xlsx
+*.xls
+trip-data/

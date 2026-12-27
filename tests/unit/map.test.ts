@@ -120,6 +120,9 @@ describe('exchange rates', () => {
     expect(ratesAreOld(rates, new Date('2027-06-12T07:00:00Z'))).toBe(true)
     expect(ratesAreOld(null)).toBe(true)
   })
+  it('never says that the rates are from tomorrow', async () => {
+    expect((await fetchRates(answers([rate('USD', 1.1, '2027-06-14')]), new Date('2027-06-13T08:00:00Z'))).day).toBe('2027-06-13')
+  })
   it('refuses an answer without rates', async () => {
     await expect(fetchRates(answers([]))).rejects.toThrow('empty')
     await expect(fetchRates(answers([], false))).rejects.toThrow('500')

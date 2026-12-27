@@ -20,7 +20,9 @@ export async function fetchRates(fetch: Fetch, now = new Date()): Promise<Rates>
     if (typeof r.date === 'string' && r.date > day) day = r.date
   }
   if (!day || !perEuro.USD) throw new Error('The exchange rates came back empty')
-  return { day, fetched: now.toISOString(), perEuro }
+  // On a weekend the rates can already carry the date of the next working day.
+  const today = now.toISOString().slice(0, 10)
+  return { day: day > today ? today : day, fetched: now.toISOString(), perEuro }
 }
 
 /** Banks publish once a day, so asking twice a day keeps up with them. */

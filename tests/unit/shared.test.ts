@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { euros, personCost, stayCost, summarise } from '../../src/shared/costs'
-import { isDay, rangeLabel, zonedInstant } from '../../src/shared/dates'
+import { isDay, listDays, longDay, rangeLabel, zonedInstant } from '../../src/shared/dates'
 import { calendarRows, entriesOn, nightBlocks, todos } from '../../src/shared/plan'
-import { coverage, moveStop, nextStop, openStops, planCost, searchLinks } from '../../src/shared/stays'
+import { coverage, moveStop, nextStop, openStops, planCost, searchLinks, withAirBaltic } from '../../src/shared/stays'
 import type { Item, Plan, Stop, Trip } from '../../src/shared/types'
 
 export const trip: Trip = {
@@ -57,10 +57,15 @@ describe('dates', () => {
     expect(isDay('2027-02-29')).toBe(false)
     expect(isDay('2028-02-29')).toBe(true)
   })
-  it('writes ranges', () => {
-    expect(rangeLabel('2027-06-12', '2027-06-19')).toBe('12 to 19 June 2027')
-    expect(rangeLabel('2027-06-28', '2027-07-03')).toBe('28 June to 3 July 2027')
-    expect(rangeLabel('2026-12-28', '2027-01-03')).toBe('28 December 2026 to 3 January 2027')
+  it('writes day/month/year', () => {
+    expect(longDay('2027-06-02')).toBe('Wed 02/06')
+    expect(rangeLabel('2026-12-28', '2027-01-03')).toBe('28/12/2026 to 03/01/2027')
+    expect(rangeLabel('2027-06-12', '2027-06-12')).toBe('12/06/2027')
+  })
+  it('lists days, with a range for three or more in a row', () => {
+    expect(listDays(['2027-06-12'])).toBe('12/06')
+    expect(listDays(['2027-06-29', '2027-06-30', '2027-07-01', '2027-07-03'])).toBe('29/06 to 01/07 and 03/07')
+    expect(listDays(['2027-06-12', '2027-06-13', '2027-06-20'])).toBe('12/06, 13/06 and 20/06')
   })
   it('follows summer time', () => {
     expect(zonedInstant('2027-06-12', '10:40', 'Europe/Vienna').toISOString()).toBe('2027-06-12T08:40:00.000Z')
@@ -75,23 +80,30 @@ describe('trip plan', () => {
     expect(nightBlocks(trip, [bled]).map((b) => [b.from, b.to, b.stay?.place ?? null])).toEqual([
       ['2027-06-12', '2027-06-15', 'Bled'], ['2027-06-15', '2027-06-19', null]
     ])
-    expect(todos(trip, [bled])[0]).toMatchObject({ title: 'Four nights without a booked stay', detail: '15 to 18 June, after Bled' })
+    expect(todos(trip, [bled])[0]).toMatchObject({ title: 'Four nights without a booked stay', detail: '15/06 to 18/06, after Bled' })
   })
   it('leaves out a stay that is still being compared', () => {
     expect(nightBlocks(trip, [{ ...bled, booked: false }])).toMatchObject([{ from: '2027-06-12', to: '2027-06-19', stay: null }])
   })
-  it('reminds about missing tickets and items outside the trip', () => {
+  it('reminds about items outside the trip, not about tickets', () => {
     const flight = item({ kind: 'flight', title: 'Flight home', booked: true, startDate: '2027-06-19' })
     const late = item({ title: 'Museum', startDate: '2027-06-21' })
-    expect(todos(trip, [flight, late]).map((t) => t.title)).toEqual(expect.arrayContaining(['Flight home has no ticket file', 'Museum is outside the trip dates']))
+    expect(todos(trip, [bled, flight, late]).map((t) => t.title)).toEqual(['Four nights without a booked stay', 'Museum is outside the trip dates'])
   })
   it('shows a car on the day it goes back', () => {
     const car = item({ kind: 'car', title: 'Pick up the car', startDate: '2027-06-12', startTime: '12:00', endDate: '2027-06-19', endTime: '15:00' })
     expect(entriesOn([car], '2027-06-19')).toMatchObject([{ part: 'end', time: '15:00', title: 'Return the car' }])
   })
-  it('wraps long trips into rows', () => {
-    expect(calendarRows(trip)).toHaveLength(1)
-    expect(calendarRows({ startDate: '2027-06-01', endDate: '2027-06-15' }).map((r) => r.length)).toEqual([7, 7, 1])
+  it('keeps a trip of up to 8 days in one row', () => {
+    expect(calendarRows(trip).map((r) => r.length)).toEqual([8])
+    expect(calendarRows(trip, true).map((r) => r.length)).toEqual([7])
+  })
+  it('splits a longer trip into weeks from Monday to Sunday', () => {
+    // Tuesday 1 June to Monday 14 June
+    const long = { startDate: '2027-06-01', endDate: '2027-06-14' }
+    expect(calendarRows(long).map((r) => [r[0], r.length, r.at(-1)])).toEqual([['2027-05-31', 7, '2027-06-06'], ['2027-06-07', 7, '2027-06-13'], ['2027-06-14', 7, '2027-06-20']])
+    // The last night is Sunday, so the nights need one week less.
+    expect(calendarRows(long, true)).toHaveLength(2)
   })
 })
 
@@ -137,5 +149,14 @@ describe('comparing stays', () => {
     expect(Object.fromEntries(new URL(booking!.url).searchParams)).toMatchObject({ ss: 'Šmarna gora', checkin: '2027-06-12', checkout: '2027-06-15', group_adults: '8' })
     expect(airbnb!.url).toContain('adults=8')
     expect(searchLinks(stop('a', ' ', 12, 15), 8)).toEqual([])
+  })
+  it('opens Booking.com the way airBaltic does, and leaves other links alone', () => {
+    const [booking, airbnb] = searchLinks(stop('a', 'Bled', 12, 15), 8)
+    expect(Object.fromEntries(new URL(booking!.url).searchParams)).toMatchObject({ aid: '381407', label: 'abaltic-hp-navtab', ss: 'Bled' })
+    expect(airbnb!.url).not.toContain('aid=')
+    const copied = new URL(withAirBaltic('https://www.booking.com/hotel/si/sample.html?aid=1;label=other;checkin=2027-06-12#map'))
+    expect(Object.fromEntries(copied.searchParams)).toEqual({ aid: '381407', label: 'abaltic-hp-navtab', checkin: '2027-06-12' })
+    expect(copied.hash).toBe('#map')
+    for (const link of ['https://notbooking.com/?a=1', 'https://example.com/booking.com', 'not a link']) expect(withAirBaltic(link)).toBe(link)
   })
 })

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { rangeLabel, today } from '../../shared/dates'
+import { rangeLabel } from '../../shared/dates'
 import { notesSince } from '../../shared/notes'
 import type { Item, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 import { Context, type AppContext, type Place, type Tab, type Toast } from './app-context'
+import { Bar } from './parts/Bar'
 import { ItemForm } from './parts/ItemForm'
 import { NOTES, PatchNotes } from './parts/PatchNotes'
 import { StayForm } from './parts/StayForm'
@@ -76,22 +77,12 @@ export function App() {
   if (!data || !context) return toast ? <p className="page" role="alert">{toast.text}</p> : null
 
   const trip = place.at === 'trip' ? data.trips.find((t) => t.id === place.id) : undefined
-  const now = today()
-  const open = data.trips.filter((t) => t.endDate >= now || t.id === trip?.id)
   const tabs: [Tab, string][] = [['overview', 'Overview'], ['calendar', 'Calendar'], ['stays', 'Stays']]
 
   return (
     <Context value={context}>
       <div className="app">
         <Contours />
-        <nav className="tabs" aria-label="Trips">
-          <button aria-current={place.at === 'trips' || (place.at === 'trip' && !trip) ? 'page' : undefined} onClick={() => setPlace({ at: 'trips' })}>All trips</button>
-          {open.map((t) => (
-            <button key={t.id} aria-current={t.id === trip?.id ? 'page' : undefined} onClick={() => setPlace({ at: 'trip', id: t.id, tab: place.at === 'trip' ? place.tab : 'overview' })}>{t.name}</button>
-          ))}
-          <button className="push" aria-current={place.at === 'settings' ? 'page' : undefined} onClick={() => setPlace({ at: 'settings' })}>Settings</button>
-        </nav>
-
         {update.step === 'ready' && !later && (
           <div className="update" role="status">
             <span>Version {update.version} is ready. Your trips stay as they are.</span>
@@ -101,14 +92,12 @@ export function App() {
         )}
 
         {trip && place.at === 'trip' ? <>
-          <header className="bar">
-            <h1>{trip.name}</h1>
-            <div className="dates">{rangeLabel(trip.startDate, trip.endDate)}</div>
+          <Bar at="trip" title={trip.name} dates={rangeLabel(trip.startDate, trip.endDate)}>
             <nav aria-label="Trip">
               {tabs.map(([tab, label]) => <button key={tab} aria-current={place.tab === tab ? 'page' : undefined} onClick={() => setPlace({ at: 'trip', id: trip.id, tab })}>{label}</button>)}
               <button onClick={() => context.editTrip(trip)}>Edit trip</button>
             </nav>
-          </header>
+          </Bar>
           <main className="page">
             {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
           </main>

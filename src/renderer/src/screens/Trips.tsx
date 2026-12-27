@@ -3,9 +3,10 @@ import { rangeLabel, today } from '../../../shared/dates'
 import { stayOn, tripNights } from '../../../shared/plan'
 import type { Trip } from '../../../shared/types'
 import { coverUrl, useApp } from '../app-context'
+import { Bar } from '../parts/Bar'
 import { Proposals } from '../parts/Proposals'
 import { SignHeading } from '../parts/wood'
-import { addSampleTrip } from '../sample'
+import { SAMPLES, addSampleTrip } from '../sample'
 
 export function Trips() {
   const { data, act, go, editTrip } = useApp()
@@ -13,14 +14,13 @@ export function Trips() {
   const planned = data.trips.filter((t) => t.endDate >= now)
   const past = data.trips.filter((t) => t.endDate < now).reverse()
   const sample = async (): Promise<void> => {
-    const id = await addSampleTrip(act)
+    const id = await addSampleTrip(act, SAMPLES[0]!)
     if (id) go({ at: 'trip', id, tab: 'overview' })
   }
   return <>
-    <header className="bar">
-      <h1>Your trips</h1>
-      {data.trips.length > 0 && <button className="plank-button push" onClick={() => editTrip(null)}>Start a new trip</button>}
-    </header>
+    <Bar at="trips" title="Your trips">
+      {data.trips.length > 0 && <button className="plank-button" onClick={() => editTrip(null)}>Start a new trip</button>}
+    </Bar>
     <main className="page stack">
       <Proposals />
       {!data.trips.length && (
@@ -39,7 +39,7 @@ export function Trips() {
       </>}
       {past.length > 0 && <>
         <SignHeading flip>Past trips</SignHeading>
-        <div className="trip-grid">{past.map((t) => <TripCard key={t.id} trip={t} past />)}</div>
+        <div className="trip-grid past">{past.map((t) => <TripCard key={t.id} trip={t} past />)}</div>
       </>}
     </main>
   </>

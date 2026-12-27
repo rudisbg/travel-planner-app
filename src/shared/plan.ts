@@ -1,4 +1,4 @@
-import { addDays, dateNumber, dayRange, daysBetween, shortDay } from './dates'
+import { addDays, dayRange, daysBetween, listDays, shortDay, weekdayIndex } from './dates'
 import type { Item, Trip } from './types'
 
 /** One line on a day: the item itself, or its return or arrival on a later day. */
@@ -61,12 +61,21 @@ export function nightBlocks(trip: Trip, items: Item[]): NightBlock[] {
   return out
 }
 
-/** Rows of the calendar: short trips fit in one, longer ones wrap every 7 days. */
-export function calendarRows(trip: Pick<Trip, 'startDate' | 'endDate'>): string[][] {
-  const days = dayRange(trip.startDate, trip.endDate)
-  if (days.length <= 8) return [days]
+type Dates = Pick<Trip, 'startDate' | 'endDate'>
+
+/** Whether the calendar of a trip is split into weeks. Up to 8 days fit in one row. */
+export const inWeeks = (trip: Dates): boolean => daysBetween(trip.startDate, trip.endDate) >= 8
+
+/**
+ * Rows of the calendar. A longer trip gets whole weeks from Monday to Sunday, so its first and last
+ * row can hold days outside the trip. With nights only, the day of going home is left out.
+ */
+export function calendarRows(trip: Dates, nightsOnly = false): string[][] {
+  const last = nightsOnly ? addDays(trip.endDate, -1) : trip.endDate
+  if (!inWeeks(trip)) return [dayRange(trip.startDate, last)]
   const rows: string[][] = []
-  for (let i = 0; i < days.length; i += 7) rows.push(days.slice(i, i + 7))
+  const monday = addDays(trip.startDate, -((weekdayIndex(trip.startDate) + 6) % 7))
+  for (let day = monday; day <= last; day = addDays(day, 7)) rows.push(dayRange(day, addDays(day, 6)))
   return rows
 }
 
@@ -90,9 +99,7 @@ export function todos(trip: Trip, items: Item[]): Todo[] {
   blocks.forEach((b, i) => {
     if (b.stay) return
     const n = daysBetween(b.from, b.to)
-    const last = addDays(b.to, -1)
-    const first = b.from.slice(0, 7) === last.slice(0, 7) ? String(dateNumber(b.from)) : shortDay(b.from)
-    const when = n === 1 ? shortDay(b.from) : `${first} ${n === 2 ? 'and' : 'to'} ${shortDay(last)}`
+    const when = listDays(dayRange(b.from, addDays(b.to, -1)))
     const before = blocks[i - 1]?.stay
     out.push({
       key: 'night-' + b.from,
@@ -107,13 +114,6 @@ export function todos(trip: Trip, items: Item[]): Todo[] {
       out.push({
         key: 'outside-' + item.id, title: `${item.title} is outside the trip dates`,
         detail: `It is on ${shortDay(item.startDate!)}. Move it, or change the trip dates.`,
-        action: { label: 'Open it', type: 'item', itemId: item.id }
-      })
-    }
-    if (item.booked && !item.tickets.length && ['flight', 'train', 'bus', 'ferry', 'concert'].includes(item.kind)) {
-      out.push({
-        key: 'ticket-' + item.id, title: `${item.title} has no ticket file`,
-        detail: 'Attach the ticket so you have it with you',
         action: { label: 'Open it', type: 'item', itemId: item.id }
       })
     }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { addDays, dateNumber, dayRange, daysBetween, longDay, monthName, shortDay, weekday } from '../../../shared/dates'
-import { calendarRows, entriesOn, nightBlocks, outsideTrip, stayName } from '../../../shared/plan'
+import { euros } from '../../../shared/costs'
+import { dateNumber, dayRange, daysBetween, longDay, monthName, shortDay, weekday } from '../../../shared/dates'
+import { calendarRows, entriesOn, inWeeks, nightBlocks, outsideTrip, stayName } from '../../../shared/plan'
 import { parseQuickAdd } from '../../../shared/quickadd'
 import { KIND_LABEL, type Item, type Trip } from '../../../shared/types'
 import { useApp, useTime } from '../app-context'
@@ -24,8 +25,10 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   const shown = items.filter((i) => show === 'all' || i.booked === (show === 'booked'))
   const current = items.find((i) => i.id === picked)
   const rows = calendarRows(trip)
-  const columns = rows[0]!.length
-  const blanks = (days: string[]) => Array.from({ length: columns - days.length }, (_, i) => <div key={i} />)
+  const columns = { '--n': rows[0]!.length } as React.CSSProperties
+  const weeks = inWeeks(trip)
+  const inTrip = (day: string): boolean => day >= trip.startDate && day <= trip.endDate
+  const month = (day: string): string => (dateNumber(day) === 1 || day === trip.startDate ? monthName(day) : '')
   const loose = shown.filter((i) => !i.startDate || (i.kind !== 'stay' && outsideTrip(trip, i) && !dayRange(trip.startDate, trip.endDate).some((d) => entriesOn([i], d).length)))
   const pick = (id: string): void => {
     setPicked(id)
@@ -46,11 +49,16 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
       {exporting && <ExportCard trip={trip} />}
 
       <div className="card grid-card">
+        {weeks && <div className="week-days cells" style={columns}>{rows[0]!.map((d) => <div key={d}>{weekday(d)}</div>)}</div>}
         {rows.map((days) => (
-          <div className="week" key={days[0]} style={{ '--n': columns } as React.CSSProperties}>
-            <div className="cells heads">{days.map((d) => <div key={d}><b>{dateNumber(d)}</b> {weekday(d)}{dateNumber(d) === 1 && `, ${monthName(d)}`}</div>)}{blanks(days)}</div>
+          <div className="week" key={days[0]} style={columns}>
+            <div className="cells heads">
+              {days.map((d) => (!inTrip(d) ? <div key={d} className="outside" /> : weeks
+                ? <div key={d}><b>{dateNumber(d)}</b> {month(d)}</div>
+                : <div key={d}><b>{dateNumber(d)}</b> {weekday(d)}{dateNumber(d) === 1 && `, ${monthName(d)}`}</div>))}
+            </div>
             <div className="cells bodies">
-              {days.map((d) => (
+              {days.map((d) => (!inTrip(d) ? <div key={d} className="outside" /> :
                 <div key={d}>
                   {entriesOn(shown, d).map((e) => (
                     <button key={e.item.id + e.part} className={'event' + (e.item.booked ? ' booked' : '')} aria-pressed={e.item.id === picked} onClick={() => pick(e.item.id)}>
@@ -60,9 +68,8 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
                   ))}
                 </div>
               ))}
-              {blanks(days)}
             </div>
-            <Nights trip={trip} days={days} columns={columns} items={shown} picked={picked} onPick={pick} hideGaps={show !== 'all'} />
+            <Nights trip={trip} days={days} items={shown} picked={picked} onPick={pick} hideGaps={show !== 'all'} />
           </div>
         ))}
       </div>
@@ -88,11 +95,10 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
 }
 
 function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void }) {
-  const { act, go } = useApp()
+  const { act } = useApp()
   const time = useTime()
   const [text, setText] = useState('')
   const [said, setSaid] = useState('')
-  const [compared, setCompared] = useState(false)
   const read = useMemo(() => parseQuickAdd(text, trip), [text, trip])
 
   const add = async (): Promise<void> => {
@@ -101,10 +107,8 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     const done = await act('addItem', trip.id, fields)
     if (!done) return
     setText('')
-    const option = read.kind === 'stay' && !read.booked
-    setCompared(option)
-    setSaid(option ? `${read.title} added to the Stays tab. It shows here once you confirm it as booked.` : `${read.title} added on ${longDay(read.startDate!)}.`)
-    if (!option) onAdded(done.value)
+    setSaid(`${read.title} added on ${longDay(read.startDate!)}.`)
+    onAdded(done.value)
   }
 
   const chips: [string, string][] = !read ? [] : ([
@@ -115,42 +119,30 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     read.endDate && ['To', longDay(read.endDate)],
     read.endTime && ['Until', time(read.endTime)],
     (read.place || read.endPlace) && ['Place', [read.place, read.endPlace].filter(Boolean).join(' to ')],
-    read.price !== null && ['Price', costLines({ ...read, deposit: null }, trip.people)!.total],
+    read.price !== null && ['Price', euros(read.price) + (trip.people > 1 ? ' per person' : '')],
     read.booked && ['Status', 'Booked']
   ].filter(Boolean) as [string, string][])
-
-  const middle = addDays(trip.startDate, Math.floor(daysBetween(trip.startDate, trip.endDate) / 2))
-  const short = (d: string): string => shortDay(d).replace(/ (\w{3})\w*$/, ' $1').toLowerCase()
-  const tries = [
-    `concert ${short(middle)} 20:00`,
-    `dinner ${weekday(middle).toLowerCase()} 19:30 €40`,
-    ...(trip.startDate < trip.endDate ? [`hotel in the old town ${short(trip.startDate)} 1 night €240`] : [])
-  ]
 
   return (
     <section className="card quick">
       <form onSubmit={(e) => { e.preventDefault(); void add() }}>
         <label htmlFor="quick">Add something in one sentence</label>
         <div className="row">
-          <input id="quick" value={text} autoComplete="off" spellCheck={false} placeholder={tries[0]} onChange={(e) => { setText(e.target.value); setSaid('') }} />
+          <input id="quick" value={text} autoComplete="off" spellCheck={false} placeholder="What, day, time and price" onChange={(e) => { setText(e.target.value); setSaid('') }} />
           <button className="plank-button" disabled={!read || Boolean(read.problem)}>Add</button>
         </div>
       </form>
       <div className="row reading" role="status">
         {chips.map(([k, v]) => <span className="chip" key={k}><span>{k}</span> {v}</span>)}
-        {read?.problem ? <span className="warn">{read.problem}</span> : read?.hint ? <span>{read.hint}</span> : said && <><b>{said}</b>{compared && <button className="link-button" onClick={() => go({ at: 'trip', id: trip.id, tab: 'stays' })}>Open Stays</button>}</>}
-      </div>
-      <div className="row tries">
-        <span>Try</span>
-        {tries.map((t) => <button key={t} type="button" className="link-button" onClick={() => { setText(t); setSaid('') }}>{t}</button>)}
+        {read?.problem ? <span className="warn">{read.problem}</span> : read?.hint ? <span>{read.hint}</span> : said && <b>{said}</b>}
       </div>
     </section>
   )
 }
 
 /** The strip under the days that shows where each night is spent. A block runs from midday to midday. */
-function Nights({ trip, days, columns, items, picked, onPick, hideGaps }: {
-  trip: Trip; days: string[]; columns: number; items: Item[]; picked?: string; onPick: (id: string) => void; hideGaps: boolean
+function Nights({ trip, days, items, picked, onPick, hideGaps }: {
+  trip: Trip; days: string[]; items: Item[]; picked?: string; onPick: (id: string) => void; hideGaps: boolean
 }) {
   const { go } = useApp()
   // Blocks are worked out for the whole trip and cut to this row, so one can run on into the next row.
@@ -161,7 +153,7 @@ function Nights({ trip, days, columns, items, picked, onPick, hideGaps }: {
     <div className="nights">
       {blocks.map((b) => {
         const wide = at(b.to) - at(b.from)
-        const style = { left: `calc(${(at(b.from) / columns) * 100}% + 3px)`, width: `calc(${(wide / columns) * 100}% - 6px)` }
+        const style = { left: `calc(${(at(b.from) / days.length) * 100}% + 3px)`, width: `calc(${(wide / days.length) * 100}% - 6px)` }
         if (!b.stay) {
           if (hideGaps) return null
           return <button key={b.from} className="night none" style={style} onClick={() => go({ at: 'trip', id: trip.id, tab: 'stays' })}>{wide > 1 ? 'No stay booked yet' : 'No stay'}</button>

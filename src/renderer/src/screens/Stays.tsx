@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { euros, stayCost } from '../../../shared/costs'
-import { addDays, dateNumber, daysBetween, longDay, shortDay, weekday } from '../../../shared/dates'
-import { stayName, tripNights } from '../../../shared/plan'
-import { MAX_PLANS, bookedStays, coverage, moveStop, nextStop, nightsIn, openStops, optionsOf, planCost, planLetter, searchLinks } from '../../../shared/stays'
+import { addDays, dateNumber, daysBetween, listDays, longDay, monthName, shortDay, weekday } from '../../../shared/dates'
+import { calendarRows, inWeeks, stayName, tripNights } from '../../../shared/plan'
+import { MAX_PLANS, bookedStays, coverage, moveStop, nextStop, nightsIn, openStops, optionsOf, planCost, planLetter, searchLinks, withAirBaltic } from '../../../shared/stays'
 import { LODGINGS, LODGING_LABEL, PAYMENT_LABEL, type Item, type Lodging, type Plan, type Stop, type Trip } from '../../../shared/types'
 import { useApp } from '../app-context'
 import { costLines } from '../parts/cost-text'
@@ -10,11 +10,6 @@ import { RATING_LABEL } from '../parts/StayForm'
 import { SignHeading } from '../parts/wood'
 
 const nightsText = (n: number): string => (n === 1 ? '1 night' : `${n} nights`)
-/** "15, 16 and 17 June" */
-function listNights(nights: string[]): string {
-  const names = nights.map((n, i) => (nights[i + 1]?.slice(0, 7) === n.slice(0, 7) ? String(dateNumber(n)) : shortDay(n)))
-  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-}
 
 /** The plan last looked at, for each trip, so it is still open after a visit to another tab. */
 const lastPlan = new Map<string, string>()
@@ -106,27 +101,37 @@ export function Stays({ trip }: { trip: Trip }) {
   )
 }
 
-/** All nights of the trip, with a bar for each booked stay and each stop of the plan. */
+/** All nights of the trip, with a bar for each booked stay and each stop of the plan. A longer trip has a row for each week. */
 function Strip({ trip, plan, items }: { trip: Trip; plan: Plan; items: Item[] }) {
-  const nights = tripNights(trip)
   const { gaps, twice } = coverage(trip, plan, items)
-  const bar = (from: string, to: string): React.CSSProperties => {
-    const at = (day: string): number => Math.min(Math.max(daysBetween(trip.startDate, day), 0), nights.length) / nights.length * 100
-    return { marginLeft: `${at(from)}%`, width: `${at(to) - at(from)}%` }
-  }
+  const rows = calendarRows(trip, true)
+  const weeks = inWeeks(trip)
+  const inTrip = (night: string): boolean => night >= trip.startDate && night < trip.endDate
+  const bars = [
+    ...bookedStays(items).filter((i) => i.startDate && i.endDate).map((i) => ({ id: i.id, from: i.startDate!, to: i.endDate!, look: ' booked', text: `${stayName(i)}, booked` })),
+    ...openStops(plan, items).map((s) => {
+      const pick = optionsOf(s, items).find((i) => i.id === s.pickedId)
+      return { id: s.id, from: s.startDate, to: s.endDate, look: pick ? '' : ' open', text: [s.place || (pick ? '' : 'New stay'), pick?.title].filter(Boolean).join(', ') }
+    })
+  ]
+  const label = (n: string): string => (weeks ? `${dateNumber(n)}${dateNumber(n) === 1 || n === trip.startDate ? ` ${monthName(n)}` : ''}` : `${weekday(n)} ${dateNumber(n)}`)
   return (
     <section className="card strip" aria-label="Nights">
-      <div className="strip-inner" style={{ minWidth: nights.length * 62 }}>
-        <div className="strip-days" style={{ gridTemplateColumns: `repeat(${nights.length}, minmax(0, 1fr))` }}>{nights.map((n) => <span key={n}>{weekday(n)} {dateNumber(n)}</span>)}</div>
-        {bookedStays(items).filter((i) => i.startDate && i.endDate).map((i) => <div key={i.id} className="strip-bar booked" style={bar(i.startDate!, i.endDate!)}>{stayName(i)}, booked</div>)}
-        {openStops(plan, items).map((s) => {
-          const pick = optionsOf(s, items).find((i) => i.id === s.pickedId)
-          return <div key={s.id} className={'strip-bar' + (pick ? '' : ' open')} style={bar(s.startDate, s.endDate)}>{[s.place || (pick ? '' : 'New stay'), pick?.title].filter(Boolean).join(', ')}</div>
+      <div className="strip-inner" style={{ '--n': rows[0]!.length } as React.CSSProperties}>
+        {weeks && <div className="strip-row strip-weekdays">{rows[0]!.map((d) => <span key={d}>{weekday(d)}</span>)}</div>}
+        {rows.map((days) => {
+          const at = (day: string): number => Math.min(Math.max(daysBetween(days[0]!, day), 0), days.length) + 1
+          return (
+            <div className="strip-row" key={days[0]}>
+              {days.map((d) => <span key={d}>{inTrip(d) && label(d)}</span>)}
+              {bars.filter((b) => at(b.to) > at(b.from)).map((b) => <div key={b.id} className={'strip-bar' + b.look} style={{ gridColumn: `${at(b.from)} / ${at(b.to)}` }}>{b.text}</div>)}
+            </div>
+          )
         })}
       </div>
       <p role="status">
-        <b>{gaps.length ? `Nothing yet for the ${gaps.length === 1 ? 'night' : 'nights'} of ${listNights(gaps)}.` : 'Every night is covered.'}</b>
-        {twice.length > 0 && ` More than one choice for ${listNights(twice)}.`}
+        <b>{gaps.length ? `Nothing yet for the ${gaps.length === 1 ? 'night' : 'nights'} of ${listDays(gaps)}.` : 'Every night is covered.'}</b>
+        {twice.length > 0 && ` More than one choice for ${listDays(twice)}.`}
       </p>
     </section>
   )
@@ -245,7 +250,7 @@ function StopCard({ trip, stop, stops, options }: { trip: Trip; stop: Stop; stop
                       {i.title}{i.source === 'ai' && <> <span className="tag ai">Added by AI</span></>}
                       {i.info && <small>{i.info}</small>}
                       <span className="row">
-                        {i.link && <button className="link-button" onClick={() => void act('openLink', i.link)}>Open the page</button>}
+                        {i.link && <button className="link-button" onClick={() => void act('openLink', withAirBaltic(i.link))}>Open the page</button>}
                         <button className="link-button" aria-label={`Edit ${i.title}`} onClick={() => editStay(trip, i, stop)}>Edit</button>
                       </span>
                     </th>

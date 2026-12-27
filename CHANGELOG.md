@@ -2,6 +2,27 @@
 
 What changed in each version of the travel planner, newest first.
 
+## 0.3.1
+
+### New
+
+- **Home button.** It sits at the top left of a trip and takes you to all your trips. The band with trip names is gone, and Settings is the gear at the top right.
+- **Bigger trip cards.** Three next to each other and two rows in view. Scroll for more.
+- **Weeks from Monday to Sunday.** Trips longer than 8 days show the weekdays once at the top of the calendar.
+- **airBaltic points.** Booking.com links in the Stays tab open the way airBaltic's own link does. Enter your airBaltic Club number when you book, or no points are given.
+- **More sample trips.** Add them in Settings: a month-long trip, a weekend, a day trip, a hut hike, a New Year trip and a past one.
+
+### Changed
+
+- Dates are written day/month/year, also where you type them.
+- The nights in the Stays tab wrap by week on long trips instead of running off to the side.
+- Stays are added in the Stays tab only. The sentence box in the calendar is for everything else.
+
+### Removed
+
+- The "Try" examples under the sentence box.
+- The reminder that a flight, train or concert has no ticket file. You can still attach one.
+
 ## 0.3.0
 
 ### New

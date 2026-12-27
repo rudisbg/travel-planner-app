@@ -1,5 +1,5 @@
 import { addDays, dayRange, daysBetween, isDay, longDay, rangeLabel, shortDay, toDay, weekdayIndex } from './dates'
-import type { Basis, ItemFields, Kind, Trip } from './types'
+import type { ItemFields, Kind, Trip } from './types'
 
 export interface QuickAdd {
   kind: Kind
@@ -11,9 +11,8 @@ export interface QuickAdd {
   endTime: string | null
   place: string
   endPlace: string
+  /** For one person. */
   price: number | null
-  basis: Basis
-  people: number | null
   /** Why it can't be added yet. Empty when it can. */
   problem: string
   /** Something worth knowing about how the sentence was read. */
@@ -35,7 +34,6 @@ const TO = '\\s*(?:-|–|to|until|till)\\s*'
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 
 const KIND_WORDS: [RegExp, Kind][] = [
-  [rx('hotel|hostel|apartment|airbnb|guest\\s?house|cabin|mountain hut|campsite|camping|stay|villa|motel'), 'stay'],
   [rx('flight|fly|flying'), 'flight'],
   [rx('train'), 'train'],
   [rx('bus|coach'), 'bus'],
@@ -46,20 +44,21 @@ const KIND_WORDS: [RegExp, Kind][] = [
   [rx('breakfast|brunch|lunch|dinner|restaurant|café|cafe|drinks'), 'food'],
   [rx('hike|hiking|walk|trail|trek'), 'hike']
 ]
+const STAY = rx('hotel|hostel|apartment|airbnb|guest\\s?house|cabin|mountain hut|campsite|camping|villa|motel|stay')
 const TRAVEL: Kind[] = ['flight', 'train', 'bus', 'ferry', 'drive']
 
 interface Token { at: number; end: number; days?: string[]; time?: string; weekday?: number }
 
 /**
  * Reads one sentence such as "concert nov 22 20:00" into a booking for a trip.
- * What is left after the day, time, price and people becomes the title.
+ * What is left after the day, time and price becomes the title. Stays are not added here.
  */
 export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
   if (!raw.trim()) return null
   let text = ' ' + raw.trim().replace(/\s+/g, ' ') + ' '
   const out: QuickAdd = {
     kind: 'activity', title: '', booked: false, startDate: null, startTime: null, endDate: null, endTime: null,
-    place: '', endPlace: '', price: null, basis: 'total', people: null, problem: '', hint: ''
+    place: '', endPlace: '', price: null, problem: '', hint: ''
   }
   /** Runs fn on the first match and cuts it out, unless fn returns false. */
   const take = (re: RegExp, fn: (m: RegExpMatchArray) => boolean | void): void => {
@@ -68,25 +67,18 @@ export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
   }
 
   const kindOf = (s: string): Kind => KIND_WORDS.find(([re]) => re.test(s))?.[1] ?? 'activity'
-  // Only a stay is shared by the group. Anything else is priced per person, so "for 2" stays part of its name.
-  const stay = kindOf(text) === 'stay'
   let daily = false
-  const per = '(?:\\s*(each|pp|a head|(?:per|a|/)\\s*(?:person|night|day)))?'
+  const per = '(?:\\s*(each|pp|a head|(?:per|a|/)\\s*(?:person|day)))?'
   const setPrice = (n: string, unit?: string): void => {
     out.price = Number(n.replace(',', '.'))
-    const u = unit?.toLowerCase() ?? ''
-    const timed = /night|day/.test(u)
-    daily = timed && !stay
-    out.basis = !stay ? 'person' : timed ? 'night' : u ? 'person' : 'total'
+    daily = /day/i.test(unit ?? '')
   }
   const amount = '(\\d+(?:[.,]\\d{1,2})?)'
   take(new RegExp(`€\\s?${amount}${per}${R}`, 'iu'), (m) => setPrice(m[1]!, m[2]))
   if (out.price === null) take(new RegExp(`${L}${amount}\\s?(?:€|eur(?:os?)?${R})${per}`, 'iu'), (m) => setPrice(m[1]!, m[2]))
 
-  if (stay) take(rx('(?:for\\s+)?(\\d{1,2})\\s*(?:people|persons|ppl|of us)'), (m) => setPeople(out, m[1]!))
   let nights = 0
   take(rx('(?:for\\s+)?(\\d{1,2})\\s*nights?'), (m) => { nights = Number(m[1]) })
-  if (stay && out.people === null) take(new RegExp(`${L}for\\s+(\\d{1,2})(?=\\s|$)(?!\\s*(?:days?|hours?|${MONTH}))`, 'iu'), (m) => setPeople(out, m[1]!))
   take(rx('(?:already\\s+)?booked'), () => { out.booked = true })
 
   const tokens = findTokens(text, trip)
@@ -103,6 +95,8 @@ export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
   }
   out.title = capital(text)
   readPlaces(text, out)
+  // "Dinner at the hotel" and "check in at the hotel 15:00" are plans, while "hotel in Bled 3 nights" is a stay.
+  if (out.kind === 'activity' && STAY.test(text) && (!out.startTime || out.endDate)) out.problem = 'Add places to sleep in the Stays tab.'
   check(out, trip)
   return out
 }
@@ -111,12 +105,6 @@ export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
 function rentalDays(item: Pick<ItemFields, 'startDate' | 'endDate' | 'startTime' | 'endTime'>): number {
   const days = item.startDate && item.endDate ? daysBetween(item.startDate, item.endDate) : 0
   return Math.max(1, days + (item.startTime && item.endTime && item.endTime > item.startTime ? 1 : 0))
-}
-
-function setPeople(out: QuickAdd, n: string): boolean {
-  if (Number(n) < 1) return false
-  out.people = Number(n)
-  return true
 }
 
 const capital = (s: string): string => (s ? s[0]!.toUpperCase() + s.slice(1) : '')
@@ -219,7 +207,7 @@ function weekdayIn(trip: TripDates, index: number, out: QuickAdd): string[] | nu
   const from = out.startDate && out.startDate >= trip.startDate ? out.startDate : trip.startDate
   const days = dayRange(from, trip.endDate).filter((d) => weekdayIndex(d) === index)
   if (!days.length) {
-    out.problem = 'That weekday is not on this trip. Add a date, such as ' + shortDay(trip.startDate).toLowerCase() + '.'
+    out.problem = 'That weekday is not on this trip. Add a date, such as ' + shortDay(trip.startDate) + '.'
     return null
   }
   if (days.length > 1) out.hint = `That weekday comes up ${days.length} times on this trip. This is the first one, ${longDay(days[0]!)}.`
@@ -230,8 +218,7 @@ function check(out: QuickAdd, trip: TripDates): void {
   if (out.problem) return
   const outside = [out.startDate, out.endDate].find((d) => d && (d < trip.startDate || d > trip.endDate))
   if (outside) out.problem = `${shortDay(outside)} is outside this trip, which runs from ${rangeLabel(trip.startDate, trip.endDate)}.`
-  else if (!out.startDate) out.problem = `Add a day, such as ${shortDay(trip.startDate).toLowerCase()} or friday.`
+  else if (!out.startDate) out.problem = `Add a day, such as ${shortDay(trip.startDate)} or friday.`
   else if (out.endDate && out.endDate < out.startDate) out.problem = 'It ends before it starts. Check the dates.'
-  else if (out.kind === 'stay' && (!out.endDate || out.endDate === out.startDate)) out.problem = 'Add how long you stay, such as 3 nights.'
   else if (!out.title) out.problem = 'Add what it is, such as concert.'
 }

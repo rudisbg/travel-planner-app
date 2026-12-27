@@ -38,18 +38,25 @@ export const weekday = (day: string): string => WEEKDAYS[weekdayIndex(day)]!
 export const dateNumber = (day: string): number => parts(day)[2]
 export const monthName = (day: string): string => MONTHS[parts(day)[1] - 1]!
 
-/** "Wed 16 June" */
+/** "16/06/2027" */
+export const fullDay = (day: string): string => day.split('-').reverse().join('/')
+/** "16/06" */
+export const shortDay = (day: string): string => fullDay(day).slice(0, 5)
+/** "Wed 16/06" */
 export const longDay = (day: string): string => `${weekday(day)} ${shortDay(day)}`
-/** "16 June" */
-export const shortDay = (day: string): string => `${dateNumber(day)} ${monthName(day)}`
+/** "12/06/2027 to 19/06/2027" */
+export const rangeLabel = (from: string, to: string): string => (from === to ? fullDay(from) : `${fullDay(from)} to ${fullDay(to)}`)
 
-/** "12 to 19 June 2027", "28 June to 3 July 2027" */
-export function rangeLabel(from: string, to: string): string {
-  const [y1, m1] = parts(from)
-  const [y2, m2] = parts(to)
-  if (from === to) return `${shortDay(from)} ${y1}`
-  if (y1 !== y2) return `${shortDay(from)} ${y1} to ${shortDay(to)} ${y2}`
-  return `${m1 === m2 ? dateNumber(from) : shortDay(from)} to ${shortDay(to)} ${y2}`
+/** "12/06, 14/06 and 16/06 to 19/06". Three days or more in a row become a range. */
+export function listDays(days: string[]): string {
+  const runs: string[][] = []
+  for (const day of days) {
+    const run = runs.at(-1)
+    if (run && addDays(run.at(-1)!, 1) === day) run.push(day)
+    else runs.push([day])
+  }
+  const names = runs.flatMap((r) => (r.length > 2 ? [`${shortDay(r[0]!)} to ${shortDay(r.at(-1)!)}`] : r.map(shortDay)))
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
 /** Today in the computer's own time zone. */

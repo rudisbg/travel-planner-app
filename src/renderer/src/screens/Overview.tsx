@@ -71,7 +71,7 @@ export function Overview({ trip }: { trip: Trip }) {
                   </li>
                 ))}
               </ul>
-            ) : <p style={{ marginTop: 6 }}>All sorted. Every night has a stay and the tickets are attached.</p>}
+            ) : <p style={{ marginTop: 6 }}>All sorted. Every night has a stay.</p>}
           </section>
         )}
         <section className="card num">

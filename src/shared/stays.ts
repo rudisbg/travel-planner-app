@@ -78,6 +78,21 @@ export function moveStop(trip: Dates, stops: Stop[], id: string, startDate: stri
   return out
 }
 
+// airBaltic Club gives points for stays booked through airBaltic's own Booking.com link, which carries these two.
+// From https://airbaltic.com/en/how-to-collect-points
+const AIRBALTIC = { aid: '381407', label: 'abaltic-hp-navtab' }
+
+/** Marks a Booking.com address as coming from airBaltic. Any other address stays as it is. */
+export function withAirBaltic(link: string): string {
+  if (!URL.canParse(link)) return link
+  const url = new URL(link)
+  if (!/(^|\.)booking\.com$/.test(url.hostname)) return link
+  // Copied Booking.com addresses can separate their parts with ";", which would read as one long part.
+  url.search = url.search.replaceAll(';', '&')
+  for (const [key, value] of Object.entries(AIRBALTIC)) url.searchParams.set(key, value)
+  return url.href
+}
+
 /** Searches with the place, the dates and the number of people already filled in. */
 export function searchLinks(stop: Stop, people: number): { label: string; url: string }[] {
   const place = stop.place.trim()
@@ -88,7 +103,7 @@ export function searchLinks(stop: Stop, people: number): { label: string; url: s
   if (stop.lodging === 'hut') return [{ label: 'Find mountain huts on Google Maps', url: near('mountain huts') }]
   const dates = `checkin=${stop.startDate}&checkout=${stop.endDate}`
   return [
-    { label: 'Search Booking.com', url: `https://www.booking.com/searchresults.html?ss=${query}&${dates}&group_adults=${people}&no_rooms=1&group_children=0` },
+    { label: 'Search Booking.com', url: withAirBaltic(`https://www.booking.com/searchresults.html?ss=${query}&${dates}&group_adults=${people}&no_rooms=1&group_children=0`) },
     { label: 'Search Airbnb', url: `https://www.airbnb.com/s/${query}/homes?${dates}&adults=${people}` }
   ]
 }

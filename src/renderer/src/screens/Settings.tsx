@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
-import { shortDay } from '../../../shared/dates'
+import { fullDay } from '../../../shared/dates'
 import type { UpdateState } from '../../../shared/types'
 import { useApp } from '../app-context'
+import { Bar } from '../parts/Bar'
 import { Choices } from '../parts/controls'
 import { NOTES, NotesList } from '../parts/PatchNotes'
 import { SignHeading } from '../parts/wood'
+import { SAMPLES, addSampleTrip } from '../sample'
 
 const YES_NO = [['yes', 'On'], ['no', 'Off']] as const
 
@@ -20,10 +22,11 @@ function updateText(update: UpdateState): string {
 }
 
 export function SettingsPage() {
-  const { data, update, act, say } = useApp()
+  const { data, update, act, say, go } = useApp()
   const { settings: s, batches } = data
   const [version, setVersion] = useState('')
   const [restoring, setRestoring] = useState(false)
+  const [adding, setAdding] = useState(false)
   useEffect(() => { void act('version').then((r) => r && setVersion(r.value)) }, [act])
 
   const backUp = async (): Promise<void> => {
@@ -40,8 +43,16 @@ export function SettingsPage() {
     if (done) say({ text: done.value ? `Taken back, except ${done.value} you have edited since.` : 'Everything from that file is taken back.' })
   }
 
+  const addSamples = async (samples: typeof SAMPLES): Promise<void> => {
+    setAdding(true)
+    for (const sample of samples) await addSampleTrip(act, sample)
+    setAdding(false)
+  }
+  const samples = SAMPLES.map((sample) => ({ sample, trip: data.trips.find((t) => t.name === sample.trip.name) }))
+  const missing = samples.filter((s) => !s.trip).map((s) => s.sample)
+
   return <>
-    <header className="bar"><h1>Settings</h1></header>
+    <Bar at="settings" title="Settings" />
     <main className="page stack settings">
       <SignHeading>How it looks</SignHeading>
       <section className="card">
@@ -68,7 +79,7 @@ export function SettingsPage() {
         )}
         {batches.map((b) => (
           <div className="setting" key={b.id}>
-            <div className="what"><b>{b.file}</b>{b.added === 0 ? 'Only suggestions' : b.added === 1 ? '1 thing added' : `${b.added} things added`} on {shortDay(b.createdAt.slice(0, 10))}</div>
+            <div className="what"><b>{b.file}</b>{b.added === 0 ? 'Only suggestions' : b.added === 1 ? '1 thing added' : `${b.added} things added`} on {fullDay(b.createdAt.slice(0, 10))}</div>
             {b.undone ? <span className="soft">Taken back</span> : b.added > 0 && <button className="plain-button" onClick={() => void undo(b.id)}>Undo this file</button>}
           </div>
         ))}
@@ -77,7 +88,7 @@ export function SettingsPage() {
       <SignHeading>Backup</SignHeading>
       <section className="card">
         <p>Your trips are saved only on this computer. A backup copies them, with tickets and photos, to a folder you choose. A OneDrive folder or a USB stick keeps them safe if the computer breaks.</p>
-        <div className="setting"><div className="what"><b>{s.lastBackup ? `Last backup on ${shortDay(s.lastBackup.slice(0, 10))}` : 'No backup yet'}</b>{s.backupFolder}</div>
+        <div className="setting"><div className="what"><b>{s.lastBackup ? `Last backup on ${fullDay(s.lastBackup.slice(0, 10))}` : 'No backup yet'}</b>{s.backupFolder}</div>
           <button className="plank-button" onClick={() => void backUp()}>Back up now</button></div>
         <div className="setting">
           {restoring ? <>
@@ -93,7 +104,21 @@ export function SettingsPage() {
           <button className="plain-button" onClick={() => void act('openDataFolder')}>Open the data folder</button></div>
       </section>
 
-      <SignHeading flip>About</SignHeading>
+      <SignHeading flip>Sample trips</SignHeading>
+      <section className="card">
+        <p>Invented trips for trying things out next to your own. Remove one under Edit trip.</p>
+        {samples.map(({ sample, trip }) => (
+          <div className="setting" key={sample.trip.name}>
+            <div className="what"><b>{sample.trip.name.replace(' (sample)', '')}</b>{sample.about}</div>
+            {trip
+              ? <button className="plain-button" aria-label={`Open ${trip.name}`} onClick={() => go({ at: 'trip', id: trip.id, tab: 'overview' })}>Open</button>
+              : <button className="plain-button" disabled={adding} aria-label={`Add ${sample.trip.name}`} onClick={() => void addSamples([sample])}>Add</button>}
+          </div>
+        ))}
+        {missing.length > 1 && <div className="setting"><button className="plank-button" disabled={adding} onClick={() => void addSamples(missing)}>{missing.length === SAMPLES.length ? 'Add all of them' : 'Add the rest'}</button></div>}
+      </section>
+
+      <SignHeading>About</SignHeading>
       <section className="card">
         <div className="setting"><div className="what"><b>Travel planner {version}</b>{updateText(update)}</div>
           {update.step === 'ready'

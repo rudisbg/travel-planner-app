@@ -1,28 +1,171 @@
 import { addDays, today } from '../../shared/dates'
-import type { ItemFields } from '../../shared/types'
+import type { ItemFields, Lodging, TripFields } from '../../shared/types'
 import type { AppContext } from './app-context'
 
-/** An invented trip to look around in. */
-export async function addSampleTrip(act: AppContext['act']): Promise<string | undefined> {
-  const start = addDays(today(), 60)
+/** First and last day, counted from the start of the trip. */
+type Days = [from: number, to: number]
+type Option = Partial<ItemFields> & { title: string; picked?: boolean }
+interface Sample {
+  cover: string
+  /** What there is to see in it. */
+  about: string
+  trip: Omit<TripFields, 'startDate' | 'endDate' | 'notes'>
+  start: () => string
+  /** Days after the first one. 0 is a day trip. */
+  length: number
+  items: (Partial<ItemFields> & { on?: number; until?: number })[]
+  /** The stops of plan A, plan B and so on, with the stays to compare. */
+  plans?: { place: string; days: Days; lodging?: Lodging; options: Option[] }[][]
+}
+
+const inDays = (n: number) => (): string => addDays(today(), n)
+const nextNewYear = (): string => {
+  const day = `${today().slice(0, 4)}-12-28`
+  return day > today() ? day : `${Number(day.slice(0, 4)) + 1}-12-28`
+}
+
+/** Invented trips to look around in. Each one shows the app in a different situation. */
+export const SAMPLES: Sample[] = [
+  {
+    cover: 'fjord', about: '7 days, 4 people, one stay still to choose', start: inDays(60), length: 6,
+    trip: { name: 'Norway by train (sample)', destinations: 'Bergen, Flåm, Oslo', people: 4, timeZone: 'Europe/Oslo' },
+    items: [
+      { kind: 'flight', title: 'Flight to Bergen', booked: true, on: 0, startTime: '10:40', endTime: '12:05', endPlace: 'Bergen', price: 95, reference: 'SAMPLE1', info: 'Bag drop closes 40 minutes before.' },
+      { kind: 'stay', title: 'Harbour apartment', place: 'Bergen', booked: true, on: 0, until: 2, price: 520, reference: 'SAMPLE2' },
+      { title: 'Fish market lunch', place: 'Bergen', on: 1, startTime: '12:30' },
+      { kind: 'train', title: 'Train to Flåm', booked: true, on: 2, startTime: '08:35', endTime: '12:10', place: 'Bergen', endPlace: 'Flåm', price: 45 },
+      { kind: 'hike', title: 'Waterfall trail', place: 'Flåm', on: 3, startTime: '10:00', info: 'Good shoes for the wet part.' },
+      { kind: 'concert', title: 'Concert', place: 'Oslo', booked: true, on: 5, startTime: '20:00', price: 60 },
+      { kind: 'flight', title: 'Flight home', booked: true, on: 6, startTime: '17:20', place: 'Oslo', price: 80 },
+      { kind: 'food', title: 'Cinnamon buns somewhere good', place: 'Bergen' }
+    ],
+    plans: [[
+      { place: 'Flåm', days: [2, 4], options: [
+        { title: 'Fjord cabin', price: 380, rating: '9.1 / 10', payment: 'online' },
+        { title: 'Rooms above the bakery', price: 145, basis: 'night', rating: '8.4 / 10', payment: 'arrival' }
+      ] }
+    ]]
+  },
+  {
+    cover: 'fuji', about: 'A whole month, 2 people, half the stays booked and two plans for the rest', start: inDays(95), length: 30,
+    trip: { name: 'A month in Japan (sample)', destinations: 'Tokyo, Hakone, Kyoto, Hiroshima, Osaka', people: 2, timeZone: 'Asia/Tokyo' },
+    items: [
+      { kind: 'flight', title: 'Flight to Tokyo', booked: true, on: 0, startTime: '13:15', endPlace: 'Tokyo', price: 610, reference: 'SAMPLE3' },
+      { kind: 'stay', title: 'Small hotel by the park', place: 'Tokyo', booked: true, on: 0, until: 6, price: 780 },
+      { kind: 'food', title: 'Ramen street', place: 'Tokyo', on: 1, startTime: '19:00' },
+      { title: 'Museum of everyday things', place: 'Tokyo', on: 3, startTime: '11:00', price: 9 },
+      { kind: 'train', title: 'Train to Hakone', on: 6, startTime: '09:30', place: 'Tokyo', endPlace: 'Hakone', price: 16 },
+      { kind: 'stay', title: 'Inn with a hot spring', place: 'Hakone', booked: true, on: 6, until: 8, price: 210, basis: 'night' },
+      { kind: 'hike', title: 'Old forest road', place: 'Hakone', on: 7, startTime: '09:00' },
+      { kind: 'train', title: 'Fast train to Kyoto', booked: true, on: 8, startTime: '10:05', place: 'Hakone', endPlace: 'Kyoto', price: 78 },
+      { kind: 'stay', title: 'Wooden townhouse', place: 'Kyoto', booked: true, on: 8, until: 16, price: 1040 },
+      { title: 'Tea class', place: 'Kyoto', booked: true, on: 10, startTime: '14:00', price: 35 },
+      { kind: 'concert', title: 'Evening of drums', place: 'Kyoto', booked: true, on: 13, startTime: '18:30', price: 42 },
+      { kind: 'ferry', title: 'Ferry to the island', on: 18, startTime: '10:20', price: 6 },
+      { kind: 'car', title: 'Rental car', place: 'Hiroshima', on: 19, startTime: '09:00', until: 21, endTime: '18:00', price: 65, deposit: 200 },
+      { kind: 'food', title: 'Street food tour', place: 'Osaka', on: 26, startTime: '18:00', price: 48 },
+      { kind: 'flight', title: 'Flight home', booked: true, on: 30, startTime: '11:50', place: 'Osaka', price: 590 },
+      { title: 'A day with no plans at all' }
+    ],
+    plans: [
+      [
+        { place: 'Hiroshima', days: [16, 22], options: [
+          { title: 'Riverside apartment', price: 95, basis: 'night', rating: '8.8 / 10', payment: 'online', picked: true },
+          { title: 'Hotel at the station', price: 640, rating: '8.1 / 10', payment: 'arrival' }
+        ] },
+        { place: 'Osaka', days: [22, 30], options: [
+          { title: 'Tiny flat near the canal', price: 720, rating: '8.6 / 10', payment: 'online' },
+          { title: 'Capsule hotel', price: 38, basis: 'night', rating: '7.9 / 10', payment: 'arrival' },
+          { title: 'Tower hotel', price: 560, basis: 'person', rating: '9.3 / 10', payment: 'online' }
+        ] }
+      ],
+      [{ place: 'Osaka', days: [16, 30], options: [{ title: 'Two weeks in one flat', price: 1190, rating: '8.9 / 10', payment: 'online', picked: true }] }]
+    ]
+  },
+  {
+    cover: 'edinburgh', about: 'A weekend alone with everything booked', start: inDays(25), length: 2,
+    trip: { name: 'Weekend in Edinburgh (sample)', destinations: 'Edinburgh', people: 1, timeZone: 'Europe/London' },
+    items: [
+      { kind: 'flight', title: 'Flight to Edinburgh', booked: true, on: 0, startTime: '07:10', endPlace: 'Edinburgh', price: 64 },
+      { kind: 'stay', title: 'Room on the old street', place: 'Edinburgh', booked: true, on: 0, until: 2, price: 190 },
+      { title: 'Castle', place: 'Edinburgh', booked: true, on: 1, startTime: '10:30', price: 21.5 },
+      { kind: 'food', title: 'Dinner with a view', place: 'Edinburgh', booked: true, on: 1, startTime: '19:30', price: 45 },
+      { kind: 'flight', title: 'Flight home', booked: true, on: 2, startTime: '21:40', place: 'Edinburgh', price: 58 }
+    ]
+  },
+  {
+    cover: 'larches', about: '9 days, 8 people, huts and campsites with nothing chosen', start: inDays(150), length: 8,
+    trip: { name: 'Hut to hut in the Alps (sample)', destinations: 'Innsbruck, Mayrhofen', people: 8, timeZone: 'Europe/Vienna' },
+    items: [
+      { kind: 'drive', title: 'Drive to the valley', on: 0, startTime: '08:00', endPlace: 'Mayrhofen' },
+      { kind: 'hike', title: 'First climb', on: 2, startTime: '07:30', info: 'Six hours. Carry two litres of water.' },
+      { kind: 'hike', title: 'Ridge walk', on: 4, startTime: '08:00' },
+      { kind: 'bus', title: 'Bus back to the car', on: 6, startTime: '15:45', price: 7 }
+    ],
+    plans: [[
+      { place: 'Mayrhofen', days: [0, 2], lodging: 'camp', options: [
+        { title: 'Campsite by the stream', price: 96, basis: 'night', rating: '4.5 / 5', payment: 'arrival' },
+        { title: 'Free meadow for tents', price: 0, payment: 'free' }
+      ] },
+      { place: 'Upper hut', days: [2, 4], lodging: 'hut', options: [{ title: 'Bunk room', price: 44, basis: 'person', payment: 'arrival' }] },
+      { place: 'Innsbruck', days: [5, 8], options: [] }
+    ]]
+  },
+  {
+    cover: 'hills', about: 'A single day, 6 people, no stay needed', start: inDays(12), length: 0,
+    trip: { name: 'Day in Tallinn (sample)', destinations: 'Tallinn', people: 6, timeZone: 'Europe/Tallinn' },
+    items: [
+      { kind: 'bus', title: 'Bus to Tallinn', booked: true, on: 0, startTime: '06:30', endTime: '10:55', endPlace: 'Tallinn', price: 17 },
+      { title: 'Old town walk', place: 'Tallinn', on: 0, startTime: '11:30' },
+      { kind: 'food', title: 'Lunch in a cellar', place: 'Tallinn', on: 0, startTime: '14:00', price: 18 },
+      { kind: 'bus', title: 'Bus home', booked: true, on: 0, startTime: '18:00', endTime: '22:25', place: 'Tallinn', price: 17 }
+    ]
+  },
+  {
+    cover: 'lake', about: 'Runs over New Year, 3 people, two nights without a stay', start: nextNewYear, length: 6,
+    trip: { name: 'New Year in Vienna (sample)', destinations: 'Vienna, Bratislava', people: 3, timeZone: 'Europe/Vienna' },
+    items: [
+      { kind: 'train', title: 'Night train to Vienna', booked: true, on: 0, startTime: '21:15', until: 1, endTime: '08:40', endPlace: 'Vienna', price: 79 },
+      { kind: 'stay', title: 'Flat near the market', place: 'Vienna', booked: true, on: 1, until: 5, price: 690 },
+      { kind: 'concert', title: 'Waltz evening', place: 'Vienna', booked: true, on: 4, startTime: '19:00', price: 85 },
+      { kind: 'ferry', title: 'Boat to Bratislava', on: 5, startTime: '10:00', place: 'Vienna', endPlace: 'Bratislava', price: 32 }
+    ]
+  },
+  {
+    cover: 'poppies', about: 'Already over, for the past trips', start: inDays(-60), length: 4,
+    trip: { name: 'Lisbon last season (sample)', destinations: 'Lisbon, Sintra', people: 2, timeZone: 'Europe/Lisbon' },
+    items: [
+      { kind: 'flight', title: 'Flight to Lisbon', booked: true, on: 0, startTime: '06:45', endPlace: 'Lisbon', price: 120 },
+      { kind: 'stay', title: 'Tiled apartment', place: 'Lisbon', booked: true, on: 0, until: 4, price: 460 },
+      { title: 'Palace on the hill', place: 'Sintra', booked: true, on: 2, startTime: '10:00', price: 20 },
+      { kind: 'flight', title: 'Flight home', booked: true, on: 4, startTime: '15:30', place: 'Lisbon', price: 110 }
+    ]
+  }
+]
+
+/** Adds a sample trip and gives its id. */
+export async function addSampleTrip(act: AppContext['act'], sample: Sample): Promise<string | undefined> {
+  const start = sample.start()
   const day = (n: number): string => addDays(start, n)
-  const trip = await act('addTrip', {
-    name: 'Norway by train (sample)', startDate: start, endDate: day(6), destinations: 'Bergen, Flåm, Oslo', people: 4, timeZone: 'Europe/Oslo',
-    notes: 'An invented trip to try things on. Remove it under Edit trip.'
-  })
-  if (!trip) return undefined
-  const items: Partial<ItemFields>[] = [
-    { kind: 'flight', title: 'Flight to Bergen', booked: true, startDate: day(0), startTime: '10:40', endTime: '12:05', endPlace: 'Bergen', price: 95, reference: 'SAMPLE1', info: 'Bag drop closes 40 minutes before.' },
-    { kind: 'stay', title: 'Harbour apartment', place: 'Bergen', booked: true, startDate: day(0), endDate: day(2), price: 520, reference: 'SAMPLE2' },
-    { kind: 'activity', title: 'Fish market lunch', place: 'Bergen', startDate: day(1), startTime: '12:30' },
-    { kind: 'train', title: 'Train to Flåm', booked: true, startDate: day(2), startTime: '08:35', endTime: '12:10', place: 'Bergen', endPlace: 'Flåm', price: 45 },
-    { kind: 'stay', title: 'Fjord cabin', place: 'Flåm', startDate: day(2), endDate: day(4), price: 380, rating: '9.1 / 10', payment: 'online' },
-    { kind: 'stay', title: 'Rooms above the bakery', place: 'Flåm', startDate: day(2), endDate: day(4), price: 145, basis: 'night', rating: '8.4 / 10', payment: 'arrival' },
-    { kind: 'hike', title: 'Waterfall trail', place: 'Flåm', startDate: day(3), startTime: '10:00', info: 'Good shoes for the wet part.' },
-    { kind: 'concert', title: 'Concert', place: 'Oslo', booked: true, startDate: day(5), startTime: '20:00', price: 60 },
-    { kind: 'flight', title: 'Flight home', booked: true, startDate: day(6), startTime: '17:20', place: 'Oslo', price: 80 },
-    { kind: 'food', title: 'Cinnamon buns somewhere good', place: 'Bergen' }
-  ]
-  for (const item of items) await act('addItem', trip.value, item)
-  return trip.value
+  const made = await act('addTrip', { ...sample.trip, startDate: start, endDate: day(sample.length), notes: 'An invented trip to try things on. Remove it under Edit trip.' })
+  if (!made) return undefined
+  const trip = made.value
+  await act('setPresetCover', trip, sample.cover)
+  for (const { on, until, ...fields } of sample.items) {
+    await act('addItem', trip, { ...fields, startDate: on === undefined ? null : day(on), endDate: until === undefined ? null : day(until) })
+  }
+  const first = (await act('load'))?.value.plans.find((p) => p.tripId === trip)?.id
+  for (const [i, stops] of (sample.plans ?? []).entries()) {
+    const plan = i ? (await act('addPlan', trip, null))?.value : first
+    if (!plan) break
+    for (const { place, days, lodging = 'room', options } of stops) {
+      const stop = await act('addStop', plan, { place, lodging, startDate: day(days[0]), endDate: day(days[1]) })
+      if (!stop) continue
+      for (const { picked, ...fields } of options) {
+        const option = await act('addOption', stop.value, fields)
+        if (picked && option) await act('pickStay', stop.value, option.value)
+      }
+    }
+  }
+  return trip
 }

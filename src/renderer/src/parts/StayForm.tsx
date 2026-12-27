@@ -5,7 +5,7 @@ import { PAYMENTS, PAYMENT_LABEL, type Basis, type Item, type ItemFields, type L
 import { BLANK_ITEM, ITEM_CHECKS, itemProblems, pick, settle } from '../../../shared/validate'
 import { useApp } from '../app-context'
 import { costLines } from './cost-text'
-import { Dialog, Field, toNumber } from './controls'
+import { DateField, Dialog, Field, toNumber } from './controls'
 import { plain } from './ItemForm'
 
 const BASIS_LABEL: [Basis, string][] = [['total', 'in total'], ['night', 'per night'], ['person', 'per person']]
@@ -56,12 +56,10 @@ export function StayForm({ trip, stay, stop, onClose }: { trip: Trip; stay: Item
       {option ? <p className="field all soft">{stop.place && `${stop.place}, `}{rangeLabel(stop.startDate, stop.endDate)}, {nightsIn(stop) === 1 ? '1 night' : `${nightsIn(stop)} nights`}</p> : <>
         <Field label="Town or area">{(id) => <input id={id} value={form.place} onChange={(e) => set({ place: e.target.value })} />}</Field>
         <Field label="Arrive" size="one">{(id) => (
-          <input id={id} type="date" min={trip.startDate} max={trip.endDate} value={form.startDate ?? ''} onChange={(e) => {
-            const day = e.target.value || null
-            set({ startDate: day, endDate: !day ? null : !form.endDate || form.endDate <= day ? addDays(day, 1) : form.endDate })
-          }} />
+          <DateField id={id} min={trip.startDate} max={trip.endDate} value={form.startDate}
+            onChange={(day) => set({ startDate: day, endDate: !day ? null : !form.endDate || form.endDate <= day ? addDays(day, 1) : form.endDate })} />
         )}</Field>
-        <Field label="Leave" size="one">{(id) => <input id={id} type="date" min={trip.startDate} max={trip.endDate} value={form.endDate ?? ''} onChange={(e) => set({ endDate: e.target.value || null })} />}</Field>
+        <Field label="Leave" size="one">{(id) => <DateField id={id} min={trip.startDate} max={trip.endDate} value={form.endDate} onChange={(endDate) => set({ endDate })} />}</Field>
       </>}
 
       <div className="section-title">Cost</div>

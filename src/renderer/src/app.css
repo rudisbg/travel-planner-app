@@ -211,6 +211,10 @@ dialog footer { padding: 14px 24px 18px; border-top: 1px solid var(--card-line);
 .field.all { grid-column: 1 / -1; }
 .field > label, .field > .label { display: block; font-weight: 700; margin-bottom: 4px; }
 .field input:not([type='checkbox'], [type='radio']), .field select, .field textarea { width: 100%; min-height: 44px; padding: 8px 12px; border: 2px solid var(--wood); border-radius: var(--button-round); background: var(--field); }
+.date-field { position: relative; }
+.field .date-field > input:first-child { padding-right: 44px; }
+.field .date-field > .picker { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+.date-field > button { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 40px; padding: 0; border: 0; background: none; color: var(--link); display: grid; place-items: center; }
 .field textarea { min-height: 88px; resize: vertical; display: block; }
 .field .hint { font-size: 14px; color: var(--text-soft); margin-top: 4px; }
 .split { grid-column: 1 / -1; background: var(--leaf); color: var(--leaf-text); border-radius: var(--button-round); padding: 10px 14px; }

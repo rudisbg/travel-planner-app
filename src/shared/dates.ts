@@ -44,6 +44,11 @@ export const fullDay = (day: string): string => day.split('-').reverse().join('/
 export const shortDay = (day: string): string => fullDay(day).slice(0, 5)
 /** "Wed 16/06" */
 export const longDay = (day: string): string => `${weekday(day)} ${shortDay(day)}`
+/** Reads a day typed as 12/06/2027, 12.6.2027 or 12-06-2027. Null when it is not finished or does not exist. */
+export function readDay(typed: string): string | null {
+  const m = typed.trim().match(/^(\d{1,2})[\s./-]+(\d{1,2})[\s./-]+([1-9]\d{3})$/)
+  return m && toDay(Number(m[3]), Number(m[2]), Number(m[1]))
+}
 /** "12/06/2027 to 19/06/2027" */
 export const rangeLabel = (from: string, to: string): string => (from === to ? fullDay(from) : `${fullDay(from)} to ${fullDay(to)}`)
 

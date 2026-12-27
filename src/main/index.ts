@@ -18,9 +18,6 @@ const COVER_FILE = /^[0-9a-f-]{36}\.jpg$/
 if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'Travel planner dev'))
 if (process.env.TRAVEL_PLANNER_HOME) app.setPath('userData', process.env.TRAVEL_PLANNER_HOME)
 
-// Date fields follow this language, so they read day/month/year on any computer.
-app.commandLine.appendSwitch('lang', 'en-GB')
-
 let win: BrowserWindow | null = null
 let store: Store
 let ai: AiFolder | null = null

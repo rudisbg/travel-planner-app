@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { euros, personCost, stayCost, summarise } from '../../src/shared/costs'
-import { isDay, listDays, longDay, rangeLabel, zonedInstant } from '../../src/shared/dates'
+import { isDay, listDays, longDay, rangeLabel, readDay, zonedInstant } from '../../src/shared/dates'
 import { calendarRows, entriesOn, nightBlocks, todos } from '../../src/shared/plan'
 import { coverage, moveStop, nextStop, openStops, planCost, searchLinks, withAirBaltic } from '../../src/shared/stays'
 import type { Item, Plan, Stop, Trip } from '../../src/shared/types'
@@ -61,6 +61,10 @@ describe('dates', () => {
     expect(longDay('2027-06-02')).toBe('Wed 02/06')
     expect(rangeLabel('2026-12-28', '2027-01-03')).toBe('28/12/2026 to 03/01/2027')
     expect(rangeLabel('2027-06-12', '2027-06-12')).toBe('12/06/2027')
+  })
+  it('reads a typed day/month/year', () => {
+    for (const typed of ['02/06/2027', '2/6/2027', '2.6.2027', ' 02-06-2027 ']) expect(readDay(typed)).toBe('2027-06-02')
+    for (const typed of ['', '02/06', '02/06/202', '31/06/2027', '06/13/2027', '2027-06-02']) expect(readDay(typed)).toBeNull()
   })
   it('lists days, with a range for three or more in a row', () => {
     expect(listDays(['2027-06-12'])).toBe('12/06')

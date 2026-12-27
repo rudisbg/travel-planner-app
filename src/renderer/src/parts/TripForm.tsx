@@ -3,7 +3,7 @@ import { today, addDays } from '../../../shared/dates'
 import type { Trip, TripFields } from '../../../shared/types'
 import { TRIP_CHECKS, pick, tripProblems } from '../../../shared/validate'
 import { PRESET_COVERS, coverUrl, useApp } from '../app-context'
-import { Dialog, Field, ZoneSelect, toNumber } from './controls'
+import { DateField, Dialog, Field, ZoneSelect, toNumber } from './controls'
 import { plain } from './ItemForm'
 
 export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => void }) {
@@ -59,12 +59,10 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
     </>}>
       <Field label="Name" size="all">{(id) => <input id={id} autoFocus={!trip} value={form.name} placeholder="Norway by train" onChange={(e) => set({ name: e.target.value })} />}</Field>
       <Field label="First day" size="half">{(id) => (
-        <input id={id} type="date" value={form.startDate} min={trip ? undefined : addDays(today(), -3650)} onChange={(e) => {
-          const day = e.target.value
-          set({ startDate: day, ...(day && (!form.endDate || form.endDate < day) ? { endDate: day } : {}) })
-        }} />
+        <DateField id={id} value={form.startDate} min={trip ? undefined : addDays(today(), -3650)}
+          onChange={(day) => set({ startDate: day ?? '', ...(day && (!form.endDate || form.endDate < day) ? { endDate: day } : {}) })} />
       )}</Field>
-      <Field label="Last day">{(id) => <input id={id} type="date" min={form.startDate || undefined} value={form.endDate} onChange={(e) => set({ endDate: e.target.value })} />}</Field>
+      <Field label="Last day">{(id) => <DateField id={id} min={form.startDate || undefined} value={form.endDate} onChange={(day) => set({ endDate: day ?? '' })} />}</Field>
       <Field label="People going" hint="Stays are split by this number. Everything else you add is per person.">{(id) => <input id={id} inputMode="numeric" value={people} onChange={(e) => { setPeople(e.target.value); setError('') }} />}</Field>
       <Field label="Time zone there" hint="Keeps times right in Google Calendar.">{(id) => <ZoneSelect id={id} value={form.timeZone} onChange={(timeZone) => set({ timeZone })} />}</Field>
       <Field label="Places" size="all">{(id) => <input id={id} value={form.destinations} placeholder="Bergen, Flåm, Oslo" onChange={(e) => set({ destinations: e.target.value })} />}</Field>

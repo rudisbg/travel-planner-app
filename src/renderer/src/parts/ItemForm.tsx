@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { KINDS, KIND_LABEL, TRAVEL_KINDS, type Item, type ItemFields, type Kind, type Trip } from '../../../shared/types'
 import { BLANK_ITEM, ITEM_CHECKS, itemProblems, pick, settle } from '../../../shared/validate'
 import { useApp } from '../app-context'
-import { Choices, Dialog, Field, ZoneSelect, toNumber } from './controls'
+import { Choices, DateField, Dialog, Field, ZoneSelect, toNumber } from './controls'
 
 const TITLE_HINT: Partial<Record<Kind, string>> = { flight: 'Flight to Bergen', car: 'Pick up the car', train: 'Train to Oslo', concert: 'Concert' }
 
@@ -65,11 +65,11 @@ export function ItemForm({ trip, item, onClose, onAdded }: {
       </div>
 
       <Field label={car ? 'Pick up' : travel ? 'Leaves' : 'Day'} size="one">{(id) => (
-        <input id={id} type="date" min={trip.startDate} max={trip.endDate} value={form.startDate ?? ''} onChange={(e) => set({ startDate: e.target.value || null })} />
+        <DateField id={id} min={trip.startDate} max={trip.endDate} value={form.startDate} onChange={(startDate) => set({ startDate })} />
       )}</Field>
       <Field label="Time" size="one">{(id) => <input id={id} type="time" value={form.startTime ?? ''} onChange={(e) => set({ startTime: e.target.value || null })} />}</Field>
       <Field label={car ? 'Return' : travel ? 'Arrives' : 'Ends on another day'} size="one">{(id) => (
-        <input id={id} type="date" min={form.startDate ?? trip.startDate} max={trip.endDate} value={form.endDate ?? ''} onChange={(e) => set({ endDate: e.target.value || null })} />
+        <DateField id={id} min={form.startDate ?? trip.startDate} max={trip.endDate} value={form.endDate} onChange={(endDate) => set({ endDate })} />
       )}</Field>
       <Field label={car || travel ? 'Time' : 'Ends at'} size="one">{(id) => <input id={id} type="time" value={form.endTime ?? ''} onChange={(e) => set({ endTime: e.target.value || null })} />}</Field>
 

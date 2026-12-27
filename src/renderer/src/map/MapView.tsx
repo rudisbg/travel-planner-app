@@ -48,6 +48,12 @@ export function MapView({ label, corners, padding, remember, unit, className = '
       }
       const drawing = map
       drawing.on('style.load', () => { if (!gone) setDrawn({ map: drawing, engine }) })
+      // On a small picture the full credits would cover the route, so they wait behind their button.
+      if (!moving) drawing.once('idle', () => {
+        const credits = drawing.getContainer().querySelector('.maplibregl-ctrl-attrib')
+        credits?.classList.remove('maplibregl-compact-show')
+        credits?.removeAttribute('open')
+      })
       drawing.on('click', (e) => {
         // A click on a mark is meant for the mark.
         if (!(e.originalEvent.target as Element).closest('.mark')) click.current?.({ lat: e.lngLat.lat, lon: e.lngLat.wrap().lng })

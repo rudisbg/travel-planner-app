@@ -2,6 +2,29 @@
 
 What changed in each version of the travel planner, newest first.
 
+## 0.4.0
+
+### New
+
+- **Map tab.** Save food, drinks, nature, culture, swimming spots and shops for each trip. Find a place by name or click the map, sort the list by type or by stop, and put a place on a day in the calendar.
+- **Hike trails.** Open a trail file (GPX) from a hiking site or a watch to see the route, its length and the climb.
+- **Google Maps on your phone.** Send to Google Maps saves a file and shows how to open it on your phone.
+- **Overview by place.** Every place of the trip has its own box with how you get there, where you sleep and what you do. Above them are your photo, the days left and the route on a map.
+- **Missing transport.** The overview tells you when nothing takes you to the next place yet, and how many days are still free.
+- **Dates, units and money.** Settings now has four ways to write dates, kilometers or miles, Celsius or Fahrenheit, and a currency.
+- **Other currencies.** Type a price in any of about 70 currencies, also in one sentence, such as `museum jun 14 ¥1200`. Everything is shown in your own currency with current rates, and the price you typed stays as it was.
+- **Time zone from the name.** Call a trip "Norway by train" and its time zone is picked for you. You can still change it.
+
+### Changed
+
+- **A new look.** Cream boxes with a dark outline on the green page.
+- "Start an empty plan" in the Stays tab now starts with every night free, also when a stay is booked already. The booked stay stays booked, in its own plan and in the calendar.
+- The app asks free services on the internet for the map, the place search and the exchange rates. Your trips themselves stay on your computer.
+
+### Removed
+
+- The wooden signs.
+
 ## 0.3.1
 
 ### New

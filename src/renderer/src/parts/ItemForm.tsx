@@ -2,16 +2,16 @@ import { useState } from 'react'
 import { KINDS, KIND_LABEL, TRAVEL_KINDS, type Item, type ItemFields, type Kind, type Trip } from '../../../shared/types'
 import { BLANK_ITEM, ITEM_CHECKS, itemProblems, pick, settle } from '../../../shared/validate'
 import { useApp } from '../app-context'
-import { Choices, DateField, Dialog, Field, ZoneSelect, toNumber } from './controls'
+import { Choices, CurrencySelect, DateField, Dialog, Field, ZoneSelect, toNumber } from './controls'
 
 const TITLE_HINT: Partial<Record<Kind, string>> = { flight: 'Flight to Bergen', car: 'Pick up the car', train: 'Train to Oslo', concert: 'Concert' }
 
 /** Everything except stays, which have their own form. */
-export function ItemForm({ trip, item, onClose, onAdded }: {
-  trip: Trip; item: Item | null; onClose: () => void; onAdded: (id: string) => void
+export function ItemForm({ trip, item, start, onClose, onAdded }: {
+  trip: Trip; item: Item | null; start?: Partial<ItemFields>; onClose: () => void; onAdded: (id: string) => void
 }) {
   const { act, say, removeItem, data } = useApp()
-  const first: ItemFields = item ? (pick(item, ITEM_CHECKS) as unknown as ItemFields) : BLANK_ITEM
+  const first: ItemFields = item ? (pick(item, ITEM_CHECKS) as unknown as ItemFields) : { ...BLANK_ITEM, currency: data.settings.currency, ...start }
   const [form, setForm] = useState(first)
   const text = (v: number | null): string => (v === null ? '' : String(v))
   const [typed, setTyped] = useState({ price: text(first.price), deposit: text(first.deposit) })
@@ -46,7 +46,7 @@ export function ItemForm({ trip, item, onClose, onAdded }: {
 
   return (
     <Dialog title={item ? `Edit ${item.title}` : 'Add a booking or plan'} onClose={onClose} onSubmit={() => void save()} footer={<>
-      <button className="plank-button">{item ? 'Save' : 'Add to the trip'}</button>
+      <button className="main-button">{item ? 'Save' : 'Add to the trip'}</button>
       <button type="button" className="plain-button" onClick={onClose}>Cancel</button>
       {item && <button type="button" className="link-button push" onClick={() => { onClose(); removeItem(data.items.find((i) => i.id === item.id) ?? item) }}>Remove it</button>}
       {error && <p className="warn" role="alert" style={{ flexBasis: '100%' }}>{error}</p>}
@@ -82,7 +82,8 @@ export function ItemForm({ trip, item, onClose, onAdded }: {
       </>}
 
       <div className="section-title">Cost</div>
-      <Field label={trip.people > 1 ? 'Price per person, in euros' : 'Price in euros'}>{(id) => <input id={id} inputMode="decimal" value={typed.price} onChange={type('price')} />}</Field>
+      <Field label={trip.people > 1 ? 'Price per person' : 'Price'} size="one">{(id) => <input id={id} inputMode="decimal" value={typed.price} onChange={type('price')} />}</Field>
+      <Field label="Currency" size="one">{(id) => <CurrencySelect id={id} value={form.currency} onChange={(currency) => set({ currency })} />}</Field>
       {car && <Field label="Deposit" hint="Not counted as a cost.">{(id) => <input id={id} inputMode="decimal" value={typed.deposit} onChange={type('deposit')} />}</Field>}
 
       <div className="section-title">Details</div>
@@ -93,6 +94,6 @@ export function ItemForm({ trip, item, onClose, onAdded }: {
   )
 }
 
-const LABELS: Record<string, string> = { price: 'The price', people: 'The number of people', deposit: 'The deposit', link: 'The link', title: 'The name', startDate: 'The day', endDate: 'The end day' }
+const LABELS: Record<string, string> = { price: 'The price', people: 'The number of people', deposit: 'The deposit', currency: 'The currency', link: 'The link', title: 'The name', startDate: 'The day', endDate: 'The end day' }
 /** Checks name fields the way files do. The form names them the way people do. */
 export const plain = (problem: string): string => problem.replace(/^"(\w+)"/, (_, key: string) => LABELS[key] ?? key)

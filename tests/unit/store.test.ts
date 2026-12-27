@@ -7,7 +7,7 @@ import { AiFolder } from '../../src/main/aifolder'
 import { backUp, restoreBackup } from '../../src/main/backup'
 import { MIGRATIONS, Store } from '../../src/main/store'
 import { toCalendarFile } from '../../src/shared/ics'
-import { optionsOf } from '../../src/shared/stays'
+import { coverage, optionsOf } from '../../src/shared/stays'
 import type { ItemFields, TripFields } from '../../src/shared/types'
 
 const TRIP: TripFields = {
@@ -26,6 +26,38 @@ afterEach(() => {
 })
 
 describe('store', () => {
+  it('starts an empty plan with every night free, next to a booked stay', () => {
+    const trip = store.addTrip(TRIP)
+    const stay = store.addItem(trip.id, { kind: 'stay', title: 'Hotel', booked: true, startDate: '2027-06-12', endDate: '2027-06-19' })
+    const empty = store.addPlan(trip.id)
+    const [first, second] = store.plans()
+    expect(coverage(trip, first!, store.items()).gaps).toEqual([])
+    expect(second).toMatchObject({ id: empty, fresh: true, stops: [] })
+    expect(coverage(trip, second!, store.items()).gaps).toHaveLength(7)
+    store.setPlanFresh(empty, false)
+    expect(coverage(trip, store.plans()[1]!, store.items()).gaps).toEqual([])
+    expect(store.items().find((i) => i.id === stay.id)!.booked).toBe(true)
+  })
+
+  it('keeps places on the map, ties them to the calendar and brings them back', () => {
+    const trip = store.addTrip(TRIP)
+    const trail = { lines: [[[14, 46], [14.1, 46.1]]] as [number, number][][], meters: 4200, climb: 300 }
+    const spot = store.addSpot(trip.id, { name: ' Ridge ', type: 'nature', kind: 'Hike', lat: 46, lon: 14, note: '', link: '' }, trail)
+    expect(store.spots()).toMatchObject([{ name: 'Ridge', trail, itemId: null, source: 'you' }])
+    const hike = store.addItem(trip.id, { kind: 'hike', title: 'Ridge' })
+    store.linkSpot(spot.id, hike.id)
+    store.setTrail(spot.id, null)
+    expect(store.spots()).toMatchObject([{ trail: null, itemId: hike.id }])
+    store.removeSpot(spot.id)
+    expect(store.spots()).toEqual([])
+    store.restore('spot', spot.id)
+    expect(store.spots()).toHaveLength(1)
+    expect(() => store.changeSpot(spot.id, { lat: 120 })).toThrow()
+    store.setPlace(trip.id, 'Bled', { lat: 46.3, lon: 14.1 })
+    store.setPlace(trip.id, 'bled', { lat: 46.4, lon: 14.1 })
+    expect(store.places()).toMatchObject([{ tripId: trip.id, lat: 46.4 }])
+  })
+
   it('keeps trips and items after closing', () => {
     const trip = store.addTrip(TRIP)
     store.addItem(trip.id, { title: 'Castle', booked: true, startDate: '2027-06-13', price: 12.5, basis: 'person' })
@@ -229,7 +261,7 @@ describe('AI folder', () => {
     const example = JSON.parse(guide.match(/```json\n([\s\S]+?)```/)![1]!)
     const { result, report } = send('example.json', { add: example.add })
     expect(report.problems).toEqual([])
-    expect(result).toEqual({ added: 4, waiting: 0, problems: 0 })
+    expect(result).toEqual({ added: 5, waiting: 0, problems: 0 })
     expect(store.items().every((i) => i.source === 'ai')).toBe(true)
     expect(existsSync(join(ai.folder, 'inbox', 'example.json'))).toBe(false)
   })

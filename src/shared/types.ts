@@ -1,3 +1,7 @@
+import type { DateFormat } from './dates'
+import type { Rates } from './money'
+import type { SpotFields, SpotType } from './spots'
+
 export const KINDS = [
   'flight', 'train', 'bus', 'ferry', 'car', 'drive', 'stay',
   'activity', 'concert', 'hike', 'food', 'other'
@@ -73,6 +77,8 @@ export interface ItemFields {
   reference: string
   link: string
   price: number | null
+  /** The currency the price and deposit were entered in, such as EUR. They are only converted to show them. */
+  currency: string
   basis: Basis
   /** Number of people sharing a stay. Null means everyone on the trip, and for anything that is not a stay. */
   people: number | null
@@ -118,10 +124,59 @@ export interface Plan {
   id: string
   tripId: string
   stops: Stop[]
+  /** Leaves out stays that are booked in another plan, so every night is free to plan again. */
+  fresh: boolean
+}
+
+/** Something to see, eat or do, saved on the map of a trip. */
+export interface Spot extends SpotFields, Stamped {
+  tripId: string
+  /** What the calendar holds for it, when it was put on a day. */
+  itemId: string | null
+  /** The route of a hike. */
+  trail: Trail | null
+}
+
+/** A route from a trail file. */
+export interface Trail {
+  /** Longitude and latitude. A break in the route starts a new line. */
+  lines: [lon: number, lat: number][][]
+  meters: number
+  /** Meters going up. Null when the file has no heights. */
+  climb: number | null
+}
+
+/** A place the search found. */
+export interface FoundPlace {
+  name: string
+  /** The town and country it is in. */
+  detail: string
+  lat: number
+  lon: number
+  /** What it is, when the map says so. */
+  type: SpotType | null
+  kind: string | null
+}
+
+export interface ZoneGuess {
+  zone: string
+  /** The name it was worked out from. */
+  from: string
+  /** The country has more than one time zone, and nothing says which part it is. */
+  several: boolean
+}
+
+/** Where a place that a trip goes through is on the map. */
+export interface PlaceAt {
+  tripId: string
+  /** As written in the trip or the stay. */
+  name: string
+  lat: number
+  lon: number
 }
 
 /** What can be brought back after it was removed. */
-export type Removable = 'trip' | 'item' | 'plan' | 'stop'
+export type Removable = 'trip' | 'item' | 'plan' | 'stop' | 'spot'
 
 /** One file that an AI chat put in the inbox. */
 export interface Batch {
@@ -138,13 +193,19 @@ export interface Proposal {
   batchId: string
   createdAt: string
   action: 'change' | 'remove'
-  target: 'trip' | 'item'
+  target: 'trip' | 'item' | 'spot'
   targetId: string
   set: Record<string, unknown>
 }
 
 export interface Settings {
   time24: boolean
+  dateFormat: DateFormat
+  distance: 'km' | 'miles'
+  temperature: 'celsius' | 'fahrenheit'
+  /** The currency prices are shown in. */
+  currency: string
+  rates: Rates | null
   textSize: 100 | 115 | 130
   strongContrast: boolean
   aiFolder: string | null
@@ -160,6 +221,8 @@ export interface Snapshot {
   trips: Trip[]
   items: Item[]
   plans: Plan[]
+  spots: Spot[]
+  places: PlaceAt[]
   batches: Batch[]
   proposals: Proposal[]
   settings: Settings

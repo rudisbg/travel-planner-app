@@ -1,4 +1,5 @@
 import { addDays, today } from '../../shared/dates'
+import type { SpotFields } from '../../shared/spots'
 import type { ItemFields, Lodging, TripFields } from '../../shared/types'
 import type { AppContext } from './app-context'
 
@@ -14,6 +15,9 @@ interface Sample {
   /** Days after the first one. 0 is a day trip. */
   length: number
   items: (Partial<ItemFields> & { on?: number; until?: number })[]
+  /** Where the places of the trip are, so its map works without internet. */
+  at: Record<string, [lat: number, lon: number]>
+  spots?: (Omit<SpotFields, 'note' | 'link'> & { note?: string })[]
   /** The stops of plan A, plan B and so on, with the stays to compare. */
   plans?: { place: string; days: Days; lodging?: Lodging; options: Option[] }[][]
 }
@@ -29,6 +33,15 @@ export const SAMPLES: Sample[] = [
   {
     cover: 'fjord', about: '7 days, 4 people, one stay still to choose', start: inDays(60), length: 6,
     trip: { name: 'Norway by train (sample)', destinations: 'Bergen, Flåm, Oslo', people: 4, timeZone: 'Europe/Oslo' },
+    at: { Bergen: [60.39, 5.32], Flåm: [60.86, 7.11], Oslo: [59.91, 10.75] },
+    spots: [
+      { name: 'Fish market', type: 'food', kind: 'Street food', lat: 60.394, lon: 5.325, note: 'Go before noon.' },
+      { name: 'Mount Fløyen', type: 'nature', kind: 'Viewpoint', lat: 60.394, lon: 5.343, note: 'The funicular is quicker than the stairs.' },
+      { name: 'Steinsdalsfossen', type: 'nature', kind: 'Waterfall', lat: 60.372, lon: 6.1, note: 'A path goes behind the water.' },
+      { name: 'Stegastein', type: 'nature', kind: 'Viewpoint', lat: 60.909, lon: 7.213 },
+      { name: 'Borgund stave church', type: 'cultural', kind: 'Architecture or ruins', lat: 61.047, lon: 7.812 },
+      { name: 'Opera house roof', type: 'cultural', kind: 'Architecture or ruins', lat: 59.907, lon: 10.753 }
+    ],
     items: [
       { kind: 'flight', title: 'Flight to Bergen', booked: true, on: 0, startTime: '10:40', endTime: '12:05', endPlace: 'Bergen', price: 95, reference: 'SAMPLE1', info: 'Bag drop closes 40 minutes before.' },
       { kind: 'stay', title: 'Harbour apartment', place: 'Bergen', booked: true, on: 0, until: 2, price: 520, reference: 'SAMPLE2' },
@@ -49,6 +62,15 @@ export const SAMPLES: Sample[] = [
   {
     cover: 'fuji', about: 'A whole month, 2 people, half the stays booked and two plans for the rest', start: inDays(95), length: 30,
     trip: { name: 'A month in Japan (sample)', destinations: 'Tokyo, Hakone, Kyoto, Hiroshima, Osaka', people: 2, timeZone: 'Asia/Tokyo' },
+    at: { Tokyo: [35.68, 139.69], Hakone: [35.23, 139.02], Kyoto: [35.01, 135.77], Hiroshima: [34.39, 132.46], Osaka: [34.69, 135.5] },
+    spots: [
+      { name: 'Nikko', type: 'cultural', kind: 'Architecture or ruins', lat: 36.757, lon: 139.6 },
+      { name: 'Lake Ashi', type: 'swimming', kind: 'Lake', lat: 35.205, lon: 139.0 },
+      { name: 'Fushimi Inari', type: 'nature', kind: 'Hike', lat: 34.967, lon: 135.773, note: 'Early, before the crowds.' },
+      { name: 'Himeji castle', type: 'cultural', kind: 'Architecture or ruins', lat: 34.839, lon: 134.694 },
+      { name: 'Miyajima', type: 'nature', kind: 'Viewpoint', lat: 34.296, lon: 132.32 },
+      { name: 'Dotonbori', type: 'food', kind: 'Street food', lat: 34.669, lon: 135.501 }
+    ],
     items: [
       { kind: 'flight', title: 'Flight to Tokyo', booked: true, on: 0, startTime: '13:15', endPlace: 'Tokyo', price: 610, reference: 'SAMPLE3' },
       { kind: 'stay', title: 'Small hotel by the park', place: 'Tokyo', booked: true, on: 0, until: 6, price: 780 },
@@ -85,6 +107,7 @@ export const SAMPLES: Sample[] = [
   {
     cover: 'edinburgh', about: 'A weekend alone with everything booked', start: inDays(25), length: 2,
     trip: { name: 'Weekend in Edinburgh (sample)', destinations: 'Edinburgh', people: 1, timeZone: 'Europe/London' },
+    at: { Edinburgh: [55.95, -3.19] },
     items: [
       { kind: 'flight', title: 'Flight to Edinburgh', booked: true, on: 0, startTime: '07:10', endPlace: 'Edinburgh', price: 64 },
       { kind: 'stay', title: 'Room on the old street', place: 'Edinburgh', booked: true, on: 0, until: 2, price: 190 },
@@ -96,6 +119,7 @@ export const SAMPLES: Sample[] = [
   {
     cover: 'larches', about: '9 days, 8 people, huts and campsites with nothing chosen', start: inDays(150), length: 8,
     trip: { name: 'Hut to hut in the Alps (sample)', destinations: 'Innsbruck, Mayrhofen', people: 8, timeZone: 'Europe/Vienna' },
+    at: { Mayrhofen: [47.17, 11.86], 'Upper hut': [47.03, 11.81], Innsbruck: [47.27, 11.39] },
     items: [
       { kind: 'drive', title: 'Drive to the valley', on: 0, startTime: '08:00', endPlace: 'Mayrhofen' },
       { kind: 'hike', title: 'First climb', on: 2, startTime: '07:30', info: 'Six hours. Carry two litres of water.' },
@@ -114,6 +138,7 @@ export const SAMPLES: Sample[] = [
   {
     cover: 'hills', about: 'A single day, 6 people, no stay needed', start: inDays(12), length: 0,
     trip: { name: 'Day in Tallinn (sample)', destinations: 'Tallinn', people: 6, timeZone: 'Europe/Tallinn' },
+    at: { Tallinn: [59.44, 24.75] },
     items: [
       { kind: 'bus', title: 'Bus to Tallinn', booked: true, on: 0, startTime: '06:30', endTime: '10:55', endPlace: 'Tallinn', price: 17 },
       { title: 'Old town walk', place: 'Tallinn', on: 0, startTime: '11:30' },
@@ -124,6 +149,7 @@ export const SAMPLES: Sample[] = [
   {
     cover: 'lake', about: 'Runs over New Year, 3 people, two nights without a stay', start: nextNewYear, length: 6,
     trip: { name: 'New Year in Vienna (sample)', destinations: 'Vienna, Bratislava', people: 3, timeZone: 'Europe/Vienna' },
+    at: { Vienna: [48.21, 16.37], Bratislava: [48.15, 17.11] },
     items: [
       { kind: 'train', title: 'Night train to Vienna', booked: true, on: 0, startTime: '21:15', until: 1, endTime: '08:40', endPlace: 'Vienna', price: 79 },
       { kind: 'stay', title: 'Flat near the market', place: 'Vienna', booked: true, on: 1, until: 5, price: 690 },
@@ -134,6 +160,7 @@ export const SAMPLES: Sample[] = [
   {
     cover: 'poppies', about: 'Already over, for the past trips', start: inDays(-60), length: 4,
     trip: { name: 'Lisbon last season (sample)', destinations: 'Lisbon, Sintra', people: 2, timeZone: 'Europe/Lisbon' },
+    at: { Lisbon: [38.72, -9.14], Sintra: [38.8, -9.38] },
     items: [
       { kind: 'flight', title: 'Flight to Lisbon', booked: true, on: 0, startTime: '06:45', endPlace: 'Lisbon', price: 120 },
       { kind: 'stay', title: 'Tiled apartment', place: 'Lisbon', booked: true, on: 0, until: 4, price: 460 },
@@ -154,10 +181,14 @@ export async function addSampleTrip(act: AppContext['act'], sample: Sample): Pro
   for (const { on, until, ...fields } of sample.items) {
     await act('addItem', trip, { ...fields, startDate: on === undefined ? null : day(on), endDate: until === undefined ? null : day(until) })
   }
+  for (const [name, [lat, lon]] of Object.entries(sample.at)) await act('setPlace', trip, name, { lat, lon })
+  for (const spot of sample.spots ?? []) await act('addSpot', trip, { note: '', link: '', ...spot }, null)
   const first = (await act('load'))?.value.plans.find((p) => p.tripId === trip)?.id
   for (const [i, stops] of (sample.plans ?? []).entries()) {
     const plan = i ? (await act('addPlan', trip, null))?.value : first
     if (!plan) break
+    // Plan B plans around the same booked stays.
+    if (i) await act('setPlanFresh', plan, false)
     for (const { place, days, lodging = 'room', options } of stops) {
       const stop = await act('addStop', plan, { place, lodging, startDate: day(days[0]), endDate: day(days[1]) })
       if (!stop) continue

@@ -1,4 +1,5 @@
-import type { ItemFields, Removable, Result, Settings, Snapshot, StopFields, TripFields, UpdateState } from './types'
+import type { Point, SpotFields } from './spots'
+import type { FoundPlace, ItemFields, Removable, Result, Settings, Snapshot, StopFields, Trail, TripFields, UpdateState, ZoneGuess } from './types'
 
 /** Everything the screens can ask the app to do. Each change is followed by a fresh snapshot. */
 export interface Actions {
@@ -10,8 +11,10 @@ export interface Actions {
   changeItem(id: string, changes: Partial<ItemFields>): void
   removeItem(id: string): void
   restore(target: Removable, id: string): void
-  /** Starts an empty plan, or a copy of another one. */
+  /** Starts an empty plan with every night free, or a copy of another one. */
   addPlan(tripId: string, copyOf: string | null): string
+  /** Leaves out the stays that are booked in another plan, or counts with them again. */
+  setPlanFresh(id: string, fresh: boolean): void
   removePlan(id: string): void
   addStop(planId: string, fields: StopFields): string
   /** Several at once, because the next stop often moves along. The options move with their stop. */
@@ -21,6 +24,21 @@ export interface Actions {
   pickStay(stopId: string, itemId: string | null): void
   /** Adds a stay to a stop as one of its options. */
   addOption(stopId: string, fields: Partial<ItemFields>): string
+  addSpot(tripId: string, fields: SpotFields, trail: Trail | null): string
+  changeSpot(id: string, changes: Partial<SpotFields>): void
+  setTrail(id: string, trail: Trail | null): void
+  removeSpot(id: string): void
+  /** Ties a place on the map to what was put in the calendar for it. */
+  linkSpot(id: string, itemId: string): void
+  /** Says where a place that the trip goes through is. */
+  setPlace(tripId: string, name: string, at: Point): void
+  /** Looks up where these places are and remembers it. Returns the ones it could not find. */
+  findPlaces(tripId: string, names: string[]): Promise<string[]>
+  searchPlaces(query: string, near: Point | null): Promise<FoundPlace[]>
+  guessZone(name: string, destinations: string): Promise<ZoneGuess | null>
+  /** Returns the name of the saved file, or null when the person cancelled. */
+  exportMap(tripId: string): Promise<string | null>
+  openGoogleMyMaps(): Promise<void>
   /** Returns how many files were attached, or 0 when the person cancelled. */
   attachTickets(itemId: string): Promise<number>
   openTicket(id: string): Promise<void>
@@ -31,7 +49,9 @@ export interface Actions {
   exportCalendar(tripId: string, bookedOnly: boolean): Promise<string | null>
   openGoogleImport(): Promise<void>
   openLink(url: string): Promise<void>
-  changeSettings(changes: Partial<Pick<Settings, 'time24' | 'textSize' | 'strongContrast' | 'aiShareReferences'>>): void
+  changeSettings(changes: Partial<Pick<Settings, 'time24' | 'dateFormat' | 'distance' | 'temperature' | 'currency' | 'textSize' | 'strongContrast' | 'aiShareReferences'>>): void
+  /** Gets the newest exchange rates now. */
+  refreshRates(): Promise<void>
   backUp(): Promise<string | null>
   restoreBackup(): Promise<boolean>
   openDataFolder(): Promise<void>

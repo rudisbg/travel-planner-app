@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { euros } from '../../../shared/costs'
 import { dateNumber, dayRange, daysBetween, longDay, monthName, shortDay, weekday } from '../../../shared/dates'
 import { calendarRows, entriesOn, inWeeks, nightBlocks, outsideTrip, stayName } from '../../../shared/plan'
+import { money } from '../../../shared/money'
 import { parseQuickAdd } from '../../../shared/quickadd'
 import { KIND_LABEL, type Item, type Trip } from '../../../shared/types'
-import { useApp, useTime } from '../app-context'
+import { useApp, useExchange, useTime } from '../app-context'
 import { Choices } from '../parts/controls'
 import { costLines } from '../parts/cost-text'
 
@@ -95,11 +95,11 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
 }
 
 function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void }) {
-  const { act } = useApp()
+  const { act, data: { settings: { currency, dateFormat } } } = useApp()
   const time = useTime()
   const [text, setText] = useState('')
   const [said, setSaid] = useState('')
-  const read = useMemo(() => parseQuickAdd(text, trip), [text, trip])
+  const read = useMemo(() => parseQuickAdd(text, trip, currency), [text, trip, currency, dateFormat])
 
   const add = async (): Promise<void> => {
     if (!read || read.problem) return
@@ -119,7 +119,7 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     read.endDate && ['To', longDay(read.endDate)],
     read.endTime && ['Until', time(read.endTime)],
     (read.place || read.endPlace) && ['Place', [read.place, read.endPlace].filter(Boolean).join(' to ')],
-    read.price !== null && ['Price', euros(read.price) + (trip.people > 1 ? ' per person' : '')],
+    read.price !== null && ['Price', money(read.price, read.currency) + (trip.people > 1 ? ' per person' : '')],
     read.booked && ['Status', 'Booked']
   ].filter(Boolean) as [string, string][])
 
@@ -129,7 +129,7 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
         <label htmlFor="quick">Add something in one sentence</label>
         <div className="row">
           <input id="quick" value={text} autoComplete="off" spellCheck={false} placeholder="What, day, time and price" onChange={(e) => { setText(e.target.value); setSaid('') }} />
-          <button className="plank-button" disabled={!read || Boolean(read.problem)}>Add</button>
+          <button className="main-button" disabled={!read || Boolean(read.problem)}>Add</button>
         </div>
       </form>
       <div className="row reading" role="status">
@@ -172,7 +172,7 @@ function Nights({ trip, days, items, picked, onPick, hideGaps }: {
 function Details({ trip, item }: { trip: Trip; item: Item }) {
   const { act, editItem, removeItem, say } = useApp()
   const time = useTime()
-  const cost = costLines(item, trip.people)
+  const cost = costLines(item, trip.people, useExchange())
   const when = (day: string | null, at: string | null): string => [day && longDay(day), at && time(at)].filter(Boolean).join(', ')
   const end = when(item.endDate === item.startDate ? null : item.endDate, item.endTime)
   const zone = (z: string | null): string => (z && z !== trip.timeZone ? ` (${z.split('/').at(-1)!.replaceAll('_', ' ')} time)` : '')
@@ -213,7 +213,7 @@ function Details({ trip, item }: { trip: Trip; item: Item }) {
         </dd>
       </dl>
       <div className="buttons">
-        <button className="plank-button" onClick={() => editItem(trip, item)}>Edit</button>
+        <button className="main-button" onClick={() => editItem(trip, item)}>Edit</button>
         <button className="plain-button" onClick={() => void toggle()}>{item.kind === 'stay' ? 'Not booked after all' : item.booked ? 'Mark as planned' : 'Mark as booked'}</button>
         <button className="plain-button" onClick={() => removeItem(item)}>Remove</button>
       </div>
@@ -235,7 +235,7 @@ function ExportCard({ trip }: { trip: Trip }) {
       <p style={{ margin: '6px 0 12px', maxWidth: '68ch' }}>The app saves a calendar file, and you import it in Google Calendar. Later changes here need a new export.</p>
       <div className="row">
         <Choices label="What to export" options={[['booked', 'Only what is booked'], ['all', 'Planned things too']]} value={what} onPick={(v) => { setWhat(v); setSaved('') }} />
-        <button className="plank-button" onClick={() => void act('exportCalendar', trip.id, what === 'booked').then((r) => r?.value && setSaved(r.value))}>Save the file</button>
+        <button className="main-button" onClick={() => void act('exportCalendar', trip.id, what === 'booked').then((r) => r?.value && setSaved(r.value))}>Save the file</button>
       </div>
       {saved && (
         <ol style={{ marginTop: 14, paddingLeft: 22, listStyle: 'decimal' }}>

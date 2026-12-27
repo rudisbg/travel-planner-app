@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { euros, personCost, stayCost, summarise } from '../../src/shared/costs'
-import { isDay, listDays, longDay, rangeLabel, readDay, zonedInstant } from '../../src/shared/dates'
+import { afterEach, describe, expect, it } from 'vitest'
+import { personCost, stayCost, summarise } from '../../src/shared/costs'
+import { fullDay, isDay, listDays, longDay, rangeLabel, readDay, writeDatesAs, zonedInstant } from '../../src/shared/dates'
+import { convert, inCurrency, money, type Exchange } from '../../src/shared/money'
 import { calendarRows, entriesOn, nightBlocks, todos } from '../../src/shared/plan'
 import { coverage, moveStop, nextStop, openStops, planCost, searchLinks, withAirBaltic } from '../../src/shared/stays'
 import type { Item, Plan, Stop, Trip } from '../../src/shared/types'
@@ -14,7 +15,7 @@ let n = 0
 export const item = (over: Partial<Item>): Item => ({
   id: 'i' + ++n, tripId: 't1', kind: 'activity', title: 'Thing', booked: false, startDate: null, startTime: null,
   endDate: null, endTime: null, startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '',
-  link: '', price: null, basis: 'total', people: null, deposit: null, rating: '', payment: '', stopId: null, tickets: [], source: 'you', batchId: null,
+  link: '', price: null, currency: 'EUR', basis: 'total', people: null, deposit: null, rating: '', payment: '', stopId: null, tickets: [], source: 'you', batchId: null,
   createdAt: '2027-01-01T00:00:00.000Z', updatedAt: '2027-01-01T00:00:00.000Z', ...over
 })
 
@@ -31,7 +32,7 @@ describe('costs', () => {
     expect(stayCost(item({ ...stay, price: 60, people: 3 }), 8)!.perPerson).toBe(20)
   })
   it('leaves everything else as it was typed, for one person', () => {
-    expect(personCost(item({ kind: 'flight', price: 95 }), 8)).toBe(95)
+    expect(personCost(item({ kind: 'flight', price: 95 }), 8)).toEqual({ amount: 95, currency: 'EUR' })
     expect(stayCost(item({ kind: 'flight', price: 95 }), 8)).toBeNull()
   })
   it('adds up what one person pays for what is booked', () => {
@@ -42,17 +43,46 @@ describe('costs', () => {
       item({ price: 30 })
     ]
     expect(summarise(trip, items)).toEqual({
-      rows: [{ category: 'Stays', perPerson: 100 }, { category: 'Flights', perPerson: 90 }], perPerson: 190, planned: 30, staysTotal: 400
+      rows: [{ category: 'Stays', perPerson: 100 }, { category: 'Flights', perPerson: 90 }], perPerson: 190, planned: 30, staysTotal: 400, unknown: 0
     })
   })
-  it('writes euros', () => {
-    expect(euros(1960)).toBe('€1,960')
-    expect(euros(60.625)).toBe('€60.63')
-    expect(euros(12.5)).toBe('€12.50')
+})
+
+describe('currencies', () => {
+  const rates = { day: '2027-06-11', fetched: '2027-06-11T16:00:00.000Z', perEuro: { USD: 1.25, JPY: 160 } }
+  const dollars: Exchange = { currency: 'USD', rates }
+  it('writes amounts', () => {
+    expect(money(1960, 'EUR')).toBe('€1,960')
+    expect(money(60.625, 'EUR')).toBe('€60.63')
+    expect(money(12.5, 'EUR')).toBe('€12.50')
+    expect(money(12000.4, 'JPY')).toBe('JP¥12,000')
+  })
+  it('converts through the euro, both ways', () => {
+    expect(convert(100, 'EUR', 'USD', rates)).toBe(125)
+    expect(convert(1600, 'JPY', 'EUR', rates)).toBe(10)
+    expect(convert(1600, 'JPY', 'USD', rates)).toBe(12.5)
+    expect(convert(5, 'CHF', 'CHF', null)).toBe(5)
+    expect(convert(5, 'CHF', 'USD', rates)).toBeNull()
+  })
+  it('keeps the price as entered when there is no rate', () => {
+    expect(inCurrency({ price: 50, currency: 'CHF' }, dollars)).toEqual({ price: 50, currency: 'CHF' })
+    expect(inCurrency({ price: 100, currency: 'EUR' }, dollars)).toEqual({ price: 125, currency: 'USD' })
+  })
+  it('adds up in one currency and says what it had to leave out', () => {
+    const items = [
+      item({ kind: 'stay', booked: true, price: 64000, currency: 'JPY', startDate: '2027-06-12', endDate: '2027-06-14' }),
+      item({ kind: 'flight', booked: true, price: 100 }), item({ kind: 'food', booked: true, price: 20, currency: 'CHF' })
+    ]
+    expect(summarise(trip, items, dollars)).toEqual({
+      rows: [{ category: 'Stays', perPerson: 125 }, { category: 'Flights', perPerson: 125 }], perPerson: 250, planned: 0, staysTotal: 500, unknown: 1
+    })
+    // Splitting happens after converting, so a yen price is not rounded to whole yen first.
+    expect(stayCost(item({ kind: 'stay', price: 1000, currency: 'JPY', startDate: '2027-06-12', endDate: '2027-06-13' }), 3, dollars)).toMatchObject({ total: 7.81, perPerson: 2.6 })
   })
 })
 
 describe('dates', () => {
+  afterEach(() => writeDatesAs('31/12/2027'))
   it('knows real days', () => {
     expect(isDay('2027-02-29')).toBe(false)
     expect(isDay('2028-02-29')).toBe(true)
@@ -64,7 +94,18 @@ describe('dates', () => {
   })
   it('reads a typed day/month/year', () => {
     for (const typed of ['02/06/2027', '2/6/2027', '2.6.2027', ' 02-06-2027 ']) expect(readDay(typed)).toBe('2027-06-02')
-    for (const typed of ['', '02/06', '02/06/202', '31/06/2027', '06/13/2027', '2027-06-02']) expect(readDay(typed)).toBeNull()
+    for (const typed of ['', '02/06', '02/06/202', '31/06/2027', '06/13/2027', '2027-13-02']) expect(readDay(typed)).toBeNull()
+    expect(readDay('2027-06-02')).toBe('2027-06-02')
+  })
+  it('writes and reads the other formats from the settings', () => {
+    writeDatesAs('12/31/2027')
+    expect(longDay('2027-06-02')).toBe('Wed 06/02')
+    expect(readDay('06/02/2027')).toBe('2027-06-02')
+    writeDatesAs('31.12.2027')
+    expect(fullDay('2027-06-02')).toBe('02.06.2027')
+    expect(readDay('02.06.2027')).toBe('2027-06-02')
+    writeDatesAs('2027-12-31')
+    expect(rangeLabel('2027-06-02', '2027-06-04')).toBe('2027-06-02 to 2027-06-04')
   })
   it('lists days, with a range for three or more in a row', () => {
     expect(listDays(['2027-06-12'])).toBe('12/06')
@@ -114,15 +155,15 @@ describe('trip plan', () => {
 describe('comparing stays', () => {
   const stop = (id: string, place: string, from: number, to: number, pickedId: string | null = null): Stop =>
     ({ id, planId: 'p1', place, startDate: `2027-06-${from}`, endDate: `2027-06-${to}`, lodging: 'room', pickedId })
-  const plan = (...stops: Stop[]): Plan => ({ id: 'p1', tripId: 't1', stops })
+  const plan = (...stops: Stop[]): Plan => ({ id: 'p1', tripId: 't1', stops, fresh: false })
   const option = (id: string, s: Stop, over: Partial<Item> = {}): Item =>
     item({ id, kind: 'stay', stopId: s.id, startDate: s.startDate, endDate: s.endDate, price: 100, basis: 'night', ...over })
 
   it('counts only what is picked', () => {
     const bled = stop('a', 'Bled', 12, 15, 'x'), piran = stop('b', 'Piran', 15, 19)
     const items = [option('x', bled), option('y', bled, { price: 50 }), option('z', piran)]
-    expect(planCost(plan(bled, piran), items, 4)).toEqual({ total: 300, perPerson: 75, picked: 1 })
-    expect(planCost(plan({ ...bled, pickedId: null }, piran), items, 4)).toEqual({ total: 0, perPerson: 0, picked: 0 })
+    expect(planCost(plan(bled, piran), items, 4)).toEqual({ total: 300, perPerson: 75, picked: 1, unknown: 0 })
+    expect(planCost(plan({ ...bled, pickedId: null }, piran), items, 4)).toEqual({ total: 0, perPerson: 0, picked: 0, unknown: 0 })
   })
   it('settles a stop once one of its stays is booked', () => {
     const bled = stop('a', 'Bled', 12, 15, 'x')
@@ -130,6 +171,15 @@ describe('comparing stays', () => {
     expect(openStops(plan(bled), items)).toEqual([])
     expect(coverage(trip, plan(bled), items)).toEqual({ gaps: ['2027-06-15', '2027-06-16', '2027-06-17', '2027-06-18'], twice: [] })
     expect(nextStop(trip, plan(bled), items)).toEqual({ startDate: '2027-06-15', endDate: '2027-06-19' })
+  })
+  it('leaves out what is booked elsewhere from a fresh plan', () => {
+    const bled = stop('a', 'Bled', 12, 15)
+    const items = [option('x', bled, { booked: true }), item({ kind: 'stay', booked: true, startDate: '2027-06-15', endDate: '2027-06-19' })]
+    expect(coverage(trip, plan(), items).gaps).toEqual([])
+    expect(coverage(trip, { ...plan(), fresh: true }, items).gaps).toHaveLength(7)
+    expect(nextStop(trip, { ...plan(), fresh: true }, items)).toEqual({ startDate: '2027-06-12', endDate: '2027-06-19' })
+    // A stay that was booked from this plan counts here.
+    expect(coverage(trip, { ...plan(bled), fresh: true }, items).gaps).toHaveLength(4)
   })
   it('offers the same nights again when all are covered', () => {
     const all = stop('a', 'Bled', 12, 19)

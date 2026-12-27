@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { fullDay } from '../../../shared/dates'
+import { DATE_FORMATS, dateStyle, fullDay } from '../../../shared/dates'
 import type { UpdateState } from '../../../shared/types'
 import { useApp } from '../app-context'
 import { Bar } from '../parts/Bar'
-import { Choices } from '../parts/controls'
+import { Choices, CurrencySelect } from '../parts/controls'
 import { NOTES, NotesList } from '../parts/PatchNotes'
-import { SignHeading } from '../parts/wood'
+import { Heading } from '../parts/Heading'
 import { SAMPLES, addSampleTrip } from '../sample'
 
 const YES_NO = [['yes', 'On'], ['no', 'Off']] as const
@@ -27,6 +27,12 @@ export function SettingsPage() {
   const [version, setVersion] = useState('')
   const [restoring, setRestoring] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [fetching, setFetching] = useState(false)
+  const newRates = async (): Promise<void> => {
+    setFetching(true)
+    if (await act('refreshRates')) say({ text: 'The exchange rates are up to date.' })
+    setFetching(false)
+  }
   useEffect(() => { void act('version').then((r) => r && setVersion(r.value)) }, [act])
 
   const backUp = async (): Promise<void> => {
@@ -54,28 +60,42 @@ export function SettingsPage() {
   return <>
     <Bar at="settings" title="Settings" />
     <main className="page stack settings">
-      <SignHeading>How it looks</SignHeading>
+      <Heading>How it looks</Heading>
       <section className="card">
         <div className="setting"><div className="what"><b>Text size</b></div>
           <Choices label="Text size" options={[[100, 'Normal'], [115, 'Larger'], [130, 'Largest']]} value={s.textSize} onPick={(textSize) => void act('changeSettings', { textSize })} /></div>
         <div className="setting"><div className="what"><b>Stronger contrast</b>Darker text and a plain background.</div>
           <Choices label="Stronger contrast" options={YES_NO} value={s.strongContrast ? 'yes' : 'no'} onPick={(v) => void act('changeSettings', { strongContrast: v === 'yes' })} /></div>
-        <div className="setting"><div className="what"><b>Time</b></div>
-          <Choices label="Time" options={[['24', '20:00'], ['12', '8:00 pm']]} value={s.time24 ? '24' : '12'} onPick={(v) => void act('changeSettings', { time24: v === '24' })} /></div>
       </section>
 
-      <SignHeading flip>Planning with an AI chat</SignHeading>
+      <Heading>Dates, units and money</Heading>
+      <section className="card">
+        <div className="setting"><div className="what"><b>Dates</b>{{ dmy: 'Day, month, year', mdy: 'Month, day, year', ymd: 'Year, month, day' }[dateStyle().order]}</div>
+          <Choices label="Dates" options={DATE_FORMATS.map((f) => [f, f] as const)} value={s.dateFormat} onPick={(dateFormat) => void act('changeSettings', { dateFormat })} /></div>
+        <div className="setting"><div className="what"><b>Time</b></div>
+          <Choices label="Time" options={[['24', '20:00'], ['12', '8:00 pm']]} value={s.time24 ? '24' : '12'} onPick={(v) => void act('changeSettings', { time24: v === '24' })} /></div>
+        <div className="setting"><div className="what"><b>Distance</b>Used on the map, for trails and heights too.</div>
+          <Choices label="Distance" options={[['km', 'Kilometers'], ['miles', 'Miles']]} value={s.distance} onPick={(distance) => void act('changeSettings', { distance })} /></div>
+        <div className="setting"><div className="what"><b>Temperature</b>Nothing in the app shows a temperature yet. Your choice is kept for when it does.</div>
+          <Choices label="Temperature" options={[['celsius', 'Celsius'], ['fahrenheit', 'Fahrenheit']]} value={s.temperature} onPick={(temperature) => void act('changeSettings', { temperature })} /></div>
+        <div className="setting"><div className="what"><label htmlFor="currency"><b>Currency</b></label>Every price is shown in this one. What you typed in is kept as it was.</div>
+          <CurrencySelect id="currency" value={s.currency} onChange={(currency) => void act('changeSettings', { currency })} /></div>
+        <div className="setting"><div className="what"><b>Exchange rates</b>{s.rates ? `From ${fullDay(s.rates.day)}, published by central banks. The app gets new ones twice a day.` : 'Not here yet. The app gets them as soon as it can reach the internet.'}</div>
+          <button className="plain-button" disabled={fetching} onClick={() => void newRates()}>Get the newest</button></div>
+      </section>
+
+      <Heading>Planning with an AI chat</Heading>
       <section className="card">
         <p>The app can keep a folder that an AI chat reads and adds to. Give the chat access to the folder and ask it to follow the file “READ ME FIRST”. New things appear in your trips marked “Added by AI”. Changes and removals wait until you approve them.</p>
         {s.aiFolder ? <>
           <div className="setting"><div className="what"><b>The folder is on</b><span style={{ overflowWrap: 'anywhere' }}>{s.aiFolder}</span></div>
-            <button className="plank-button" onClick={() => void act('openAiFolder')}>Open the folder</button>
+            <button className="main-button" onClick={() => void act('openAiFolder')}>Open the folder</button>
             <button className="plain-button" onClick={() => void act('turnOffAiFolder')}>Turn off</button></div>
           <div className="setting"><div className="what"><b>Show booking references to the AI</b>Off by default, because the AI service sees whatever the chat reads.</div>
             <Choices label="Show booking references to the AI" options={YES_NO} value={s.aiShareReferences ? 'yes' : 'no'} onPick={(v) => void act('changeSettings', { aiShareReferences: v === 'yes' })} /></div>
         </> : (
           <div className="setting"><div className="what"><b>The folder is off</b>Turning it on makes “Travel planner for AI” in your Documents.</div>
-            <button className="plank-button" onClick={() => void act('turnOnAiFolder')}>Turn on</button></div>
+            <button className="main-button" onClick={() => void act('turnOnAiFolder')}>Turn on</button></div>
         )}
         {batches.map((b) => (
           <div className="setting" key={b.id}>
@@ -85,15 +105,15 @@ export function SettingsPage() {
         ))}
       </section>
 
-      <SignHeading>Backup</SignHeading>
+      <Heading>Backup</Heading>
       <section className="card">
         <p>Your trips are saved only on this computer. A backup copies them, with tickets and photos, to a folder you choose. A OneDrive folder or a USB stick keeps them safe if the computer breaks.</p>
         <div className="setting"><div className="what"><b>{s.lastBackup ? `Last backup on ${fullDay(s.lastBackup.slice(0, 10))}` : 'No backup yet'}</b>{s.backupFolder}</div>
-          <button className="plank-button" onClick={() => void backUp()}>Back up now</button></div>
+          <button className="main-button" onClick={() => void backUp()}>Back up now</button></div>
         <div className="setting">
           {restoring ? <>
             <div className="what"><b>Replace the trips in the app with a backup?</b>A copy of the current ones is kept in the data folder.</div>
-            <button className="plank-button" onClick={() => void restore()}>Choose the backup</button>
+            <button className="main-button" onClick={() => void restore()}>Choose the backup</button>
             <button className="plain-button" onClick={() => setRestoring(false)}>Cancel</button>
           </> : <>
             <div className="what"><b>Bring back a backup</b></div>
@@ -104,7 +124,7 @@ export function SettingsPage() {
           <button className="plain-button" onClick={() => void act('openDataFolder')}>Open the data folder</button></div>
       </section>
 
-      <SignHeading flip>Sample trips</SignHeading>
+      <Heading>Sample trips</Heading>
       <section className="card">
         <p>Invented trips for trying things out next to your own. Remove one under Edit trip.</p>
         {samples.map(({ sample, trip }) => (
@@ -115,18 +135,18 @@ export function SettingsPage() {
               : <button className="plain-button" disabled={adding} aria-label={`Add ${sample.trip.name}`} onClick={() => void addSamples([sample])}>Add</button>}
           </div>
         ))}
-        {missing.length > 1 && <div className="setting"><button className="plank-button" disabled={adding} onClick={() => void addSamples(missing)}>{missing.length === SAMPLES.length ? 'Add all of them' : 'Add the rest'}</button></div>}
+        {missing.length > 1 && <div className="setting"><button className="main-button" disabled={adding} onClick={() => void addSamples(missing)}>{missing.length === SAMPLES.length ? 'Add all of them' : 'Add the rest'}</button></div>}
       </section>
 
-      <SignHeading>About</SignHeading>
+      <Heading>About</Heading>
       <section className="card">
         <div className="setting"><div className="what"><b>Travel planner {version}</b>{updateText(update)}</div>
           {update.step === 'ready'
-            ? <button className="plank-button" onClick={() => void act('installUpdate')}>Restart and update</button>
+            ? <button className="main-button" onClick={() => void act('installUpdate')}>Restart and update</button>
             : update.step !== 'off' && <button className="plain-button" disabled={update.step === 'checking' || update.step === 'downloading'} onClick={() => void act('checkForUpdate')}>Check for a new version</button>}
         </div>
         {NOTES.map((n) => <details key={n.version} className="setting"><summary>What was new in {n.version}</summary><NotesList notes={n} /></details>)}
-        <p className="soft">Cover photos from the Ubuntu wallpapers, cropped. CC BY-SA 4.0: hills by arman1992, fjord by madsrh, green lake by Uday Nakade, Mount Fuji by João Amaral, river houses by Keanu Kerr, larches by mendhak. CC BY 2.0: canyon by Rihards Vilks, poppies by Γιωργος Αργυροπουλος. Lettering: National Park, SIL Open Font License.</p>
+        <p className="soft">Cover photos from the Ubuntu wallpapers, cropped. CC BY-SA 4.0: hills by arman1992, fjord by madsrh, green lake by Uday Nakade, Mount Fuji by João Amaral, river houses by Keanu Kerr, larches by mendhak. CC BY 2.0: canyon by Rihards Vilks, poppies by Γιωργος Αργυροπουλος. Lettering: National Park, SIL Open Font License. Map: OpenFreeMap, © OpenMapTiles, data from © OpenStreetMap contributors. Heights: Terrain Tiles on AWS. Place search: Photon by komoot. Cities: GeoNames, CC BY 4.0. Exchange rates: Frankfurter, from central banks.</p>
       </section>
     </main>
   </>

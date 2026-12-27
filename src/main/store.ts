@@ -3,14 +3,14 @@ import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { MAX_PLANS } from '../shared/stays'
+import { sameName as same, type Point, type SpotFields } from '../shared/spots'
 import type {
-  Batch, Item, ItemFields, Plan, Proposal, Removable, Settings, Snapshot, Source, Stop, StopFields, Ticket, Trip, TripFields
+  Batch, Item, ItemFields, PlaceAt, Plan, Proposal, Removable, Settings, Snapshot, Source, Spot, Stop, StopFields, Ticket, Trail, Trip, TripFields
 } from '../shared/types'
-import { BLANK_ITEM, ITEM_CHECKS, STOP_CHECKS, TRIP_CHECKS, itemProblems, settle, stopProblems, tripProblems } from '../shared/validate'
+import { BLANK_ITEM, ITEM_CHECKS, SPOT_CHECKS, STOP_CHECKS, TRIP_CHECKS, itemProblems, settle, spotProblems, stopProblems, tripProblems } from '../shared/validate'
 import { staysAndPricesPerPerson } from './migrate-2'
-
-/** A problem worth showing to the person in its own words. */
-export class UserError extends Error {}
+import { MAP_AND_CURRENCIES } from './migrate-3'
+import { UserError } from './user-error'
 
 /** Each entry moves the database one version up. Never change one that has shipped; add a new one. */
 export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
@@ -35,11 +35,12 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
      action TEXT NOT NULL, target TEXT NOT NULL, targetId TEXT NOT NULL, changes TEXT NOT NULL
    ) STRICT;
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
-  staysAndPricesPerPerson
+  staysAndPricesPerPerson,
+  MAP_AND_CURRENCIES
 ]
 
 const DEFAULTS: Settings = {
-  time24: true, textSize: 100, strongContrast: false,
+  time24: true, dateFormat: '31/12/2027', distance: 'km', temperature: 'celsius', currency: 'EUR', rates: null, textSize: 100, strongContrast: false,
   aiFolder: null, aiShareReferences: false, backupFolder: null, lastBackup: null, seenVersion: null
 }
 const COVERS = ['preset:hills', 'preset:fjord', 'preset:lake', 'preset:larches', 'preset:fuji', 'preset:canyon', 'preset:edinburgh', 'preset:poppies']
@@ -51,8 +52,8 @@ const YOU: Origin = { source: 'you', batchId: null }
 const TRIP_KEYS = Object.keys(TRIP_CHECKS) as (keyof TripFields)[]
 const ITEM_KEYS = Object.keys(ITEM_CHECKS) as (keyof ItemFields)[]
 const STOP_KEYS = Object.keys(STOP_CHECKS) as (keyof StopFields)[]
-const TABLES: Record<Removable, string> = { trip: 'trips', item: 'items', plan: 'plans', stop: 'stops' }
-const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
+const SPOT_KEYS = Object.keys(SPOT_CHECKS) as (keyof SpotFields)[]
+const TABLES: Record<Removable, string> = { trip: 'trips', item: 'items', plan: 'plans', stop: 'stops', spot: 'spots' }
 const only = <K extends string>(from: Partial<Record<K, unknown>>, keys: K[]): Row =>
   Object.fromEntries(keys.filter((k) => from[k] !== undefined).map((k) => {
     const v = from[k]
@@ -156,10 +157,22 @@ export class Store {
          (SELECT id FROM items WHERE items.id = pickedId AND items.stopId = stops.id AND items.deletedAt IS NULL) AS pickedId
        FROM stops WHERE deletedAt IS NULL ORDER BY startDate, createdAt, rowid`
     )
-    return this.all<Omit<Plan, 'stops'>>(
-      `SELECT plans.id, plans.tripId FROM plans JOIN trips ON trips.id = plans.tripId
+    return this.all<Omit<Plan, 'stops' | 'fresh'> & { fresh: number }>(
+      `SELECT plans.id, plans.tripId, plans.fresh FROM plans JOIN trips ON trips.id = plans.tripId
        WHERE plans.deletedAt IS NULL AND trips.deletedAt IS NULL ORDER BY plans.createdAt, plans.rowid`
-    ).map((p) => ({ ...p, stops: stops.filter((s) => s.planId === p.id) }))
+    ).map((p) => ({ ...p, fresh: Boolean(p.fresh), stops: stops.filter((s) => s.planId === p.id) }))
+  }
+
+  spots(): Spot[] {
+    return this.all<Omit<Spot, 'trail'> & { trail: string | null; deletedAt: null }>(
+      `SELECT spots.id, spots.tripId, spots.name, type, kind, lat, lon, note, link, trail, spots.source, spots.batchId, spots.createdAt, spots.updatedAt,
+         (SELECT id FROM items WHERE items.id = spots.itemId AND items.deletedAt IS NULL) AS itemId
+       FROM spots JOIN trips ON trips.id = spots.tripId WHERE spots.deletedAt IS NULL AND trips.deletedAt IS NULL ORDER BY spots.createdAt, spots.rowid`
+    ).map((s) => ({ ...s, trail: s.trail ? JSON.parse(s.trail) as Trail : null }))
+  }
+
+  places(): PlaceAt[] {
+    return this.all<PlaceAt>('SELECT tripId, name, lat, lon FROM places')
   }
 
   settings(): Settings {
@@ -172,6 +185,8 @@ export class Store {
       trips: this.trips(),
       items: this.items(),
       plans: this.plans(),
+      spots: this.spots(),
+      places: this.places(),
       batches: this.all<Omit<Batch, 'undone'> & { undone: number }>('SELECT * FROM batches ORDER BY createdAt DESC, rowid DESC LIMIT 50')
         .map((b) => ({ ...b, undone: Boolean(b.undone) })),
       proposals: this.proposals(),
@@ -187,6 +202,12 @@ export class Store {
   private trip(id: string): Trip {
     const found = this.trips().find((t) => t.id === id)
     if (!found) throw new UserError('That trip is no longer here.')
+    return found
+  }
+
+  private spot(id: string): Spot {
+    const found = this.spots().find((s) => s.id === id)
+    if (!found) throw new UserError('That place is no longer on the map.')
     return found
   }
 
@@ -250,6 +271,51 @@ export class Store {
     if (target === 'item') this.settleStay(id)
   }
 
+  // ---------- the map ----------
+
+  addSpot(tripId: string, fields: SpotFields, trail: Trail | null = null, origin: Origin = YOU): Spot {
+    this.trip(tripId)
+    refuse(spotProblems(fields))
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    this.insert('spots', {
+      id, tripId, ...only(fields, SPOT_KEYS), name: fields.name.trim(), trail: trail && JSON.stringify(trail), ...origin, createdAt: now, updatedAt: now
+    })
+    return this.spot(id)
+  }
+
+  changeSpot(id: string, changes: Partial<SpotFields>): void {
+    const next = { ...this.spot(id), ...changes }
+    refuse(spotProblems(next))
+    this.update('spots', id, { ...only(next, SPOT_KEYS), name: next.name.trim(), updatedAt: new Date().toISOString() })
+  }
+
+  setTrail(id: string, trail: Trail | null): void {
+    this.spot(id)
+    this.update('spots', id, { trail: trail && JSON.stringify(trail), updatedAt: new Date().toISOString() })
+  }
+
+  removeSpot(id: string): void {
+    this.spot(id)
+    this.update('spots', id, { deletedAt: new Date().toISOString() })
+  }
+
+  /** Remembers which item in the calendar a place on the map belongs to. */
+  linkSpot(id: string, itemId: string): void {
+    const spot = this.spot(id)
+    if (this.item(itemId).tripId !== spot.tripId) throw new UserError('That belongs to another trip.')
+    this.update('spots', id, { itemId, updatedAt: new Date().toISOString() })
+  }
+
+  /** Remembers where a place that the trip goes through is on the map. */
+  setPlace(tripId: string, name: string, at: Point): void {
+    this.trip(tripId)
+    refuse(spotProblems({ name, type: 'nature', kind: 'Other', note: '', link: '', lat: at.lat, lon: at.lon }))
+    const old = this.places().filter((p) => p.tripId === tripId && same(p.name, name))
+    for (const p of old) this.db.prepare('DELETE FROM places WHERE tripId = ? AND name = ?').run(tripId, p.name)
+    this.insert('places', { tripId, name: name.trim(), lat: at.lat, lon: at.lon })
+  }
+
   // ---------- comparing stays ----------
 
   /**
@@ -281,9 +347,9 @@ export class Store {
     this.update('items', id, { stopId, place: stay.place.trim() ? stay.place : (stop?.place ?? '') })
   }
 
-  private insertPlan(tripId: string): string {
+  private insertPlan(tripId: string, fresh = false): string {
     const id = randomUUID()
-    this.insert('plans', { id, tripId, createdAt: new Date().toISOString() })
+    this.insert('plans', { id, tripId, fresh: Number(fresh), createdAt: new Date().toISOString() })
     return id
   }
 
@@ -300,27 +366,38 @@ export class Store {
     return found
   }
 
-  /** Starts an empty plan, or a copy of another. Booked stays belong to every plan, so they are not copied. */
+  /**
+   * Starts an empty plan with every night free, or a copy of another. Stays are booked once, so a copy counts with
+   * the same booked ones instead of holding its own.
+   */
   addPlan(tripId: string, copyOf: string | null = null): string {
     this.trip(tripId)
     const plans = this.plans().filter((p) => p.tripId === tripId)
     if (plans.length >= MAX_PLANS) throw new UserError(`A trip can have ${MAX_PLANS} plans. Remove one first.`)
     return this.transaction(() => {
-      const id = this.insertPlan(tripId)
+      const from = plans.find((p) => p.id === copyOf)
+      const id = this.insertPlan(tripId, from ? from.fresh : true)
       const items = this.items()
-      for (const stop of plans.find((p) => p.id === copyOf)?.stops ?? []) {
+      for (const stop of from?.stops ?? []) {
         const stays = items.filter((i) => i.stopId === stop.id)
-        if (stays.some((i) => i.booked)) continue
+        // The copy of a fresh plan would not know a stay that was booked in the first one, so it gets the stop to plan again.
+        if (stays.some((i) => i.booked) && !from!.fresh) continue
         const stopId = this.insertStop(id, stop)
         for (const stay of stays) {
           const now = new Date().toISOString()
           const copy = randomUUID()
-          this.insert('items', { id: copy, tripId, ...only(stay, ITEM_KEYS), stopId, source: stay.source, createdAt: now, updatedAt: now })
+          this.insert('items', { id: copy, tripId, ...only(stay, ITEM_KEYS), booked: 0, stopId, source: stay.source, createdAt: now, updatedAt: now })
           if (stop.pickedId === stay.id) this.update('stops', stopId, { pickedId: copy })
         }
       }
       return id
     })
+  }
+
+  /** Counts the stays that are booked elsewhere into a plan, or leaves them out again. */
+  setPlanFresh(id: string, fresh: boolean): void {
+    if (!this.plans().some((p) => p.id === id)) throw new UserError('That plan is no longer here.')
+    this.update('plans', id, { fresh: Number(fresh) })
   }
 
   removePlan(id: string): void {
@@ -434,7 +511,8 @@ export class Store {
     if (!p) throw new UserError('That suggestion has already been handled.')
     this.transaction(() => {
       if (approve) {
-        if (p.action === 'remove') p.target === 'trip' ? this.removeTrip(p.targetId) : this.removeItem(p.targetId)
+        if (p.action === 'remove') p.target === 'trip' ? this.removeTrip(p.targetId) : p.target === 'spot' ? this.removeSpot(p.targetId) : this.removeItem(p.targetId)
+        else if (p.target === 'spot') this.changeSpot(p.targetId, p.set)
         else if (p.target === 'trip') this.changeTrip(p.targetId, p.set)
         else this.changeItem(p.targetId, p.set)
       }
@@ -451,19 +529,21 @@ export class Store {
       const now = new Date().toISOString()
       const untouched = `batchId = ? AND deletedAt IS NULL AND updatedAt = createdAt`
       this.db.prepare(`UPDATE items SET deletedAt = ? WHERE ${untouched}`).run(now, id)
+      this.db.prepare(`UPDATE spots SET deletedAt = ? WHERE ${untouched}`).run(now, id)
       this.db.prepare(
         `UPDATE stops SET deletedAt = ? WHERE batchId = ? AND deletedAt IS NULL
          AND NOT EXISTS (SELECT 1 FROM items WHERE items.stopId = stops.id AND items.deletedAt IS NULL)`
       ).run(now, id)
       this.db.prepare(
         `UPDATE trips SET deletedAt = ? WHERE ${untouched}
-         AND NOT EXISTS (SELECT 1 FROM items WHERE items.tripId = trips.id AND items.deletedAt IS NULL)`
+         AND NOT EXISTS (SELECT 1 FROM items WHERE items.tripId = trips.id AND items.deletedAt IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM spots WHERE spots.tripId = trips.id AND spots.deletedAt IS NULL)`
       ).run(now, id)
       this.db.prepare('DELETE FROM proposals WHERE batchId = ?').run(id)
       this.update('batches', id, { undone: 1 })
       const left = (table: string): number =>
         this.all<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE batchId = ? AND deletedAt IS NULL`, id)[0]!.n
-      return left('items') + left('trips')
+      return left('items') + left('spots') + left('trips')
     })
   }
 

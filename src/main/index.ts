@@ -1,18 +1,28 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { basename, join } from 'node:path'
+import { basename, extname, join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron'
 import type { Actions } from '../shared/api'
+import { writeDatesAs, DATE_FORMATS } from '../shared/dates'
 import { toCalendarFile } from '../shared/ics'
+import { toMapFile } from '../shared/kml'
+import { CURRENCIES } from '../shared/money'
+import { stretches } from '../shared/places'
+import { routeOf, sameName } from '../shared/spots'
 import type { Result } from '../shared/types'
 import { isWebLink } from '../shared/validate'
 import { AiFolder } from './aifolder'
 import { backUp, restoreBackup } from './backup'
-import { Store, UserError } from './store'
+import { Geo } from './geo'
+import { fetchRates, ratesAreOld } from './rates'
+import { Store } from './store'
 import { Updater } from './updater'
+import { UserError } from './user-error'
 
 const GOOGLE_IMPORT = 'https://calendar.google.com/calendar/u/0/r/settings/export'
+const GOOGLE_MY_MAPS = 'https://www.google.com/maps/d/'
 const COVER_FILE = /^[0-9a-f-]{36}\.jpg$/
 
 if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'Travel planner dev'))
@@ -21,9 +31,20 @@ if (process.env.TRAVEL_PLANNER_HOME) app.setPath('userData', process.env.TRAVEL_
 let win: BrowserWindow | null = null
 let store: Store
 let ai: AiFolder | null = null
+const geo = new Geo((url, init) => net.fetch(url, init))
 const updater = new Updater((state) => win?.webContents.send('update', state))
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'cover', privileges: { standard: true, secure: true } }])
+// The screens get an address of their own, because the map can't load its parts from a page opened as a plain file.
+const SCREENS = join(import.meta.dirname, '../renderer')
+const SCREENS_URL = 'planner://app/index.html'
+const FILE_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml'
+}
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'cover', privileges: { standard: true, secure: true } },
+  { scheme: 'planner', privileges: { standard: true, secure: true, supportFetchAPI: true } }
+])
 
 const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => ReturnType<Actions[K]> } = {
   load: () => store.snapshot(),
@@ -35,12 +56,51 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   removeItem: (id) => store.removeItem(id),
   restore: (target, id) => store.restore(target, id),
   addPlan: (tripId, copyOf) => store.addPlan(tripId, copyOf),
+  setPlanFresh: (id, fresh) => store.setPlanFresh(id, fresh),
   removePlan: (id) => store.removePlan(id),
   addStop: (planId, fields) => store.addStop(planId, fields),
   changeStops: (changes) => store.changeStops(changes),
   removeStop: (id) => store.removeStop(id),
   pickStay: (stopId, itemId) => store.pickStay(stopId, itemId),
   addOption: (stopId, fields) => store.addOption(stopId, fields).id,
+
+  addSpot: (tripId, fields, trail) => store.addSpot(tripId, fields, trail).id,
+  changeSpot: (id, changes) => store.changeSpot(id, changes),
+  setTrail: (id, trail) => store.setTrail(id, trail),
+  removeSpot: (id) => store.removeSpot(id),
+  linkSpot: (id, itemId) => store.linkSpot(id, itemId),
+  setPlace: (tripId, name, at) => store.setPlace(tripId, name, at),
+  findPlaces: async (tripId, names) => {
+    const lost: string[] = []
+    let found = false
+    for (const name of names) {
+      const trip = store.trips().find((t) => t.id === tripId)
+      if (!trip) break
+      const known = store.places().filter((p) => p.tripId === tripId)
+      if (known.some((p) => sameName(p.name, name))) continue
+      const at = await geo.locate(name, trip.timeZone, known, !sameName(name, trip.name)).catch(() => null)
+      // The person can have put it on the map, or removed the trip, while the search was busy.
+      const still = store.trips().some((t) => t.id === tripId) && !store.places().some((p) => p.tripId === tripId && sameName(p.name, name))
+      if (!at) lost.push(name)
+      else if (still) { store.setPlace(tripId, name, at); found = true }
+    }
+    if (found) changed()
+    return lost
+  },
+  searchPlaces: (query, near) => geo.search(query, near),
+  guessZone: (name, destinations) => geo.guessZone(name, destinations),
+  exportMap: async (tripId) => {
+    const { trips, items, plans, spots, places } = store.snapshot()
+    const trip = trips.find((t) => t.id === tripId)
+    if (!trip) throw new UserError('That trip is no longer here.')
+    const list = stretches(trip, items.filter((i) => i.tripId === tripId), plans.find((p) => p.tripId === tripId))
+    const file = toMapFile(trip, spots.filter((s) => s.tripId === tripId), routeOf(list, places.filter((p) => p.tripId === tripId)))
+    const path = await askWhereToSave(trip.name, 'Save the map file', 'Map file', 'kml')
+    if (!path) return null
+    writeFileSync(path, file)
+    return basename(path)
+  },
+  openGoogleMyMaps: () => shell.openExternal(GOOGLE_MY_MAPS),
 
   attachTickets: async (itemId) => {
     const { filePaths } = await dialog.showOpenDialog(win!, {
@@ -72,10 +132,7 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
     if (!trip) throw new UserError('That trip is no longer here.')
     const chosen = items.filter((i) => i.tripId === tripId && i.startDate && (i.booked || (!bookedOnly && i.kind !== 'stay')))
     if (!chosen.length) throw new UserError(bookedOnly ? 'Nothing is booked yet, so there is nothing to export.' : 'Nothing has a day yet, so there is nothing to export.')
-    const { filePath } = await dialog.showSaveDialog(win!, {
-      title: 'Save the calendar file', filters: [{ name: 'Calendar file', extensions: ['ics'] }],
-      defaultPath: join(app.getPath('downloads'), trip.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim() + '.ics')
-    })
+    const filePath = await askWhereToSave(trip.name, 'Save the calendar file', 'Calendar file', 'ics')
     if (!filePath) return null
     writeFileSync(filePath, toCalendarFile(trip, chosen))
     return basename(filePath)
@@ -87,9 +144,17 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   },
 
   changeSettings: (changes) => {
-    const { time24, textSize, strongContrast, aiShareReferences } = changes
-    store.changeSettings(Object.fromEntries(Object.entries({ time24, textSize, strongContrast, aiShareReferences }).filter(([, v]) => v !== undefined)))
+    const { time24, dateFormat, distance, temperature, currency, textSize, strongContrast, aiShareReferences } = changes
+    if (currency !== undefined && !CURRENCIES.includes(currency)) throw new UserError('The app does not know that currency.')
+    if (dateFormat !== undefined && !DATE_FORMATS.includes(dateFormat)) throw new UserError('The app does not know that way to write a date.')
+    const chosen = { time24, dateFormat, distance, temperature, currency, textSize, strongContrast, aiShareReferences }
+    store.changeSettings(Object.fromEntries(Object.entries(chosen).filter(([, v]) => v !== undefined)))
+    writeDatesAs(store.settings().dateFormat)
     win?.webContents.setZoomFactor(store.settings().textSize / 100)
+  },
+
+  refreshRates: async () => {
+    if (!(await updateRates(true))) throw new UserError('The exchange rates could not be reached. Check the internet connection and try again.')
   },
 
   backUp: async () => {
@@ -136,8 +201,30 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   installUpdate: () => updater.install()
 }
 
-const QUIET = new Set<string>(['load', 'version', 'openTicket', 'openLink', 'openGoogleImport', 'openDataFolder', 'openAiFolder', 'exportCalendar',
+const QUIET = new Set<string>(['load', 'version', 'findPlaces', 'searchPlaces', 'guessZone', 'exportMap', 'openGoogleMyMaps', 'refreshRates', 'openTicket', 'openLink', 'openGoogleImport', 'openDataFolder', 'openAiFolder', 'exportCalendar',
   'updateState', 'checkForUpdate', 'installUpdate'])
+
+/** Gives the chosen path, or an empty text when the person cancelled. */
+async function askWhereToSave(name: string, title: string, kind: string, extension: string): Promise<string> {
+  const { filePath } = await dialog.showSaveDialog(win!, {
+    title, filters: [{ name: kind, extensions: [extension] }],
+    defaultPath: join(app.getPath('downloads'), `${name.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim()}.${extension}`)
+  })
+  return filePath
+}
+
+/** Keeps the exchange rates of the last time they could be reached. Gives false when they can't be reached now. */
+async function updateRates(now = false): Promise<boolean> {
+  if (!now && !ratesAreOld(store.settings().rates)) return true
+  try {
+    store.changeSettings({ rates: await fetchRates((url, init) => net.fetch(url, init)) })
+    changed()
+    return true
+  } catch (error) {
+    console.warn('No new exchange rates.', (error as Error).message)
+    return false
+  }
+}
 
 /** Sends fresh data to the screen and refreshes the copies in the AI folder. */
 function changed(note: string | null = null): void {
@@ -191,9 +278,12 @@ function openWindow(): void {
   win.on('closed', () => { win = null })
   // The window only ever shows the app itself.
   win.webContents.on('will-navigate', (event) => event.preventDefault())
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  // Links in the credits of the map open in the browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isWebLink(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  void win.loadURL(process.env.ELECTRON_RENDERER_URL && !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : SCREENS_URL)
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -206,6 +296,16 @@ else {
   void app.whenReady().then(() => {
     if (app.isPackaged) Menu.setApplicationMenu(null)
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
+    protocol.handle('planner', async (request) => {
+      const path = normalize(join(SCREENS, decodeURIComponent(new URL(request.url).pathname)))
+      const type = FILE_TYPES[extname(path)]
+      if (!path.startsWith(SCREENS + sep) || !type) return new Response(null, { status: 404 })
+      try {
+        return new Response(new Uint8Array(await readFile(path)), { headers: { 'content-type': type } })
+      } catch {
+        return new Response(null, { status: 404 })
+      }
+    })
     protocol.handle('cover', (request) => {
       const name = basename(new URL(request.url).pathname)
       if (!COVER_FILE.test(name)) return new Response(null, { status: 404 })
@@ -225,8 +325,11 @@ else {
       ai = new AiFolder(store, aiFolder)
       changed()
     }
+    writeDatesAs(store.settings().dateFormat)
     openWindow()
     watchInbox()
+    void updateRates()
+    setInterval(() => void updateRates(), 3_600_000)
     updater.start()
   })
 }

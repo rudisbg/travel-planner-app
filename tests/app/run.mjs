@@ -13,8 +13,10 @@ if (shots) mkdirSync(shots, { recursive: true })
 // PLANNER_EXE runs the same steps on the packaged app instead of the source build.
 const packaged = process.env.PLANNER_EXE
 const sandbox = process.platform === 'linux' ? ['--no-sandbox'] : []
+// The map needs a graphics card, or a stand-in for one on a test computer.
+const drawing = ['--enable-unsafe-swiftshader']
 const launch = () => _electron.launch({
-  executablePath: packaged ?? electronPath, args: [...sandbox, ...(packaged ? [] : ['.'])], env: { ...process.env, TRAVEL_PLANNER_HOME: home }
+  executablePath: packaged ?? electronPath, args: [...sandbox, ...drawing, ...(packaged ? [] : ['.'])], env: { ...process.env, TRAVEL_PLANNER_HOME: home }
 })
 const step = async (name, work) => {
   try {
@@ -41,11 +43,13 @@ const answerDialogs = (open, save) => app.evaluate(({ dialog, shell }, [o, s]) =
 let app = await launch()
 let page = await app.firstWindow()
 const errors = []
+// Without internet the map says so itself, which is not a fault of the app.
 const listen = () => {
   page.on('pageerror', (e) => errors.push(String(e)))
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()) })
 }
 listen()
+page.setDefaultTimeout(15_000)
 const button = (name, exact = true) => page.getByRole('button', { name, exact })
 const year = new Date().getFullYear() + 1
 
@@ -58,6 +62,10 @@ await step('starts a trip', async () => {
   await button('Start your first trip').click()
   await button('Start planning').click()
   await page.getByRole('alert').getByText('Give the trip a name first.').waitFor()
+  // The time zone follows the name until it is chosen by hand.
+  await page.getByLabel('Name', { exact: true }).fill('Week in Vienna')
+  await page.getByText('Picked from Vienna.').waitFor()
+  assert.equal(await page.getByLabel('Time zone there').inputValue(), 'Europe/Vienna')
   await page.getByLabel('Name', { exact: true }).fill('Lake week')
   // Day first, whatever language the computer uses. The slashes come by themselves.
   await page.getByLabel('First day').pressSequentially(`1206${year}`)
@@ -71,8 +79,8 @@ await step('starts a trip', async () => {
   await page.getByLabel('Time zone there').selectOption('Europe/Oslo')
   await shot('2-trip-form')
   await button('Start planning').click()
-  await page.getByRole('heading', { name: 'Lake week' }).waitFor()
-  await page.getByText('Seven nights without a booked stay').waitFor()
+  await page.getByRole('heading', { name: 'Lake week', level: 1 }).waitFor()
+  await page.getByText('No stays added yet').waitFor()
 })
 
 await step('adds with one sentence', async () => {
@@ -108,12 +116,12 @@ await step('compares stays with nothing picked', async () => {
   const form = page.getByRole('dialog')
   await stop.getByRole('button', { name: 'Add a stay you found' }).click()
   await form.getByLabel('Name').fill('Hotel')
-  await form.getByLabel('Price in euros').fill('600')
+  await form.getByLabel('Price', { exact: true }).fill('600')
   await form.getByRole('button', { name: 'Add to compare' }).click()
   await stop.getByText('Nothing picked for Lakeside yet.').waitFor()
   await stop.getByRole('button', { name: 'Add a stay you found' }).click()
   await form.getByLabel('Name').fill('Guesthouse')
-  await form.getByLabel('Price in euros').fill('480')
+  await form.getByLabel('Price', { exact: true }).fill('480')
   await form.getByText('€480 for 8 people').waitFor()
   await form.getByText('€60 per person, €160 a night for 3 nights, €20 per person a night').waitFor()
   await form.getByLabel('Rating').fill('8.9 / 10')
@@ -162,6 +170,20 @@ await step('puts a stay in the calendar once it is booked', async () => {
   await shot('6-calendar')
 })
 
+await step('starts an empty plan next to a booked stay', async () => {
+  await button('Stays').click()
+  await button('Start an empty plan').click()
+  await page.getByText('Every night is free to plan again here. Guesthouse stays booked').waitFor()
+  await page.getByText(`Nothing yet for the nights of 12/06 to 18/06.`).waitFor()
+  assert.equal(await page.locator('.strip-bar').count(), 0)
+  await shot('6-empty-plan')
+  await button('Count with it in this plan too').click()
+  await page.locator('.strip-bar.booked').waitFor()
+  await button('Remove plan B').click()
+  await button('Calendar').click()
+  await page.locator('.night', { hasText: 'Lakeside, Guesthouse' }).waitFor()
+})
+
 await step('attaches and opens a ticket', async () => {
   const pdf = join(home, 'boarding pass.pdf')
   writeFileSync(pdf, 'sample')
@@ -194,11 +216,75 @@ await step('exports a calendar file', async () => {
 
 await step('shows the overview', async () => {
   await button('Overview').click()
-  await page.getByText('Four nights without a booked stay').waitFor()
+  await page.getByText('No transport from Lakeside yet').waitFor()
+  await page.locator('.place', { hasText: 'Fjordtown' }).getByText('No stays added yet').waitFor()
   // €60 of the stay and €95 for the flight. The flight is not multiplied by eight.
-  await page.locator('.costs .total', { hasText: '€155' }).waitFor()
-  await page.getByText('The booked stays cost €480 for the whole group.').waitFor()
+  await page.locator('.sums .total', { hasText: '€155' }).waitFor()
   await shot('7-overview')
+})
+
+await step('saves places on the map', async () => {
+  await button('Map').click()
+  await button('Show where it is').first().waitFor()
+  const map = page.getByRole('group', { name: 'Map of Lake week' })
+  await map.getByRole('button', { name: 'Closer' }).waitFor()
+  await button('Add a place').click()
+  await map.locator('canvas').click({ position: { x: 420, y: 300 } })
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Name').fill('Cinnamon buns')
+  await form.getByLabel('Type').selectOption('food')
+  await form.getByLabel('Kind').selectOption('Café')
+  await form.getByRole('button', { name: 'Add to the map' }).click()
+  await map.getByRole('button', { name: 'Cinnamon buns, Café' }).waitFor()
+  await button('Close').click()
+
+  const gpx = join(home, 'ridge.gpx')
+  const points = Array.from({ length: 60 }, (_, i) => `<trkpt lat="${47 + i * 0.001}" lon="${12 + i * 0.001}"><ele>${900 + i * 10}</ele></trkpt>`).join('')
+  writeFileSync(gpx, `<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1"><trk><name>Ridge path</name><trkseg>${points}</trkseg></trk></gpx>`)
+  await button('Add a place').click()
+  await page.getByLabel('Trail file').setInputFiles(gpx)
+  assert.equal(await form.getByLabel('Name').inputValue(), 'Ridge path')
+  await form.getByText('7.9 km, 590 m up').waitFor()
+  await form.getByRole('button', { name: 'Add to the map' }).click()
+  await page.getByText('2 saved places').waitFor()
+  await button('Put it on a day').click()
+  assert.equal(await form.getByLabel('What is it').inputValue(), 'hike')
+  await form.getByLabel('Day', { exact: true }).fill(`13/06/${year}`)
+  await form.getByRole('button', { name: 'Add to the trip' }).click()
+  await button('In the calendar, Sun 13').or(page.getByRole('button', { name: /^In the calendar, \w{3} 13$/ })).first().waitFor()
+
+  const file = join(home, 'Lake week.kml')
+  await answerDialogs(null, file)
+  await button('Send to Google Maps').click()
+  await button('Open Google My Maps').click()
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), ['https://www.google.com/maps/d/'])
+  const text = readFileSync(file, 'utf8')
+  assert(text.includes('<name>Cinnamon buns</name>') && text.includes('<name>Ridge path, trail</name>'))
+  await button('Done').click()
+  await shot('8-map')
+})
+
+await step('shows prices, dates and distances the chosen way', async () => {
+  await button('Settings').click()
+  await page.getByLabel('Currency').selectOption('USD')
+  await button('12/31/2027').click()
+  await button('Miles').click()
+  await shot('8-units')
+  await button('Home').click()
+  await button('Lake week').click()
+  await page.getByText(`06/12/${year} to 06/19/${year}`).waitFor()
+  // Without a rate the prices are left out of the sum, and never shown as if they were dollars.
+  await page.locator('.sums').getByText(/US\$\d|2 prices left out, no exchange rate yet/).first().waitFor()
+  await button('Calendar').click()
+  await page.locator('.event', { hasText: 'Flight from Riga' }).click()
+  await page.getByText(/^(€95 per person|US\$\d+(\.\d\d)? per person)/).waitFor()
+  await button('Map').click()
+  await button('Ridge path, Hike').click()
+  await page.getByText('4.9 miles, 1,936 ft up').waitFor()
+  await button('Settings').click()
+  await page.getByLabel('Currency').selectOption('EUR')
+  await button('31/12/2027').click()
+  await button('Kilometers').click()
 })
 
 let aiFolder
@@ -224,7 +310,7 @@ await step('takes additions from an AI chat', async () => {
   await shot('9-ai-suggestion')
   await button('Change it').click()
   await page.getByText('Change Concert').waitFor({ state: 'detached' })
-  await page.locator('.entry', { hasText: 'Ridge walk' }).waitFor()
+  await page.locator('.thing', { hasText: 'Ridge walk' }).waitFor()
 })
 
 await step('undoes an AI file', async () => {
@@ -304,9 +390,15 @@ await step('adds every sample trip', async () => {
   await shot('11-settings')
   await button('Open A month in Japan (sample)').click()
   await page.getByRole('heading', { name: 'A month in Japan (sample)' }).waitFor()
+  await page.locator('.route .stop-dot', { hasText: 'Hiroshima' }).waitFor()
+  if (shots) await page.waitForTimeout(4000)
   await shot('11-month-overview')
   await button('Calendar').click()
   await shot('11-month-calendar')
+  await button('Map').click()
+  await button('Himeji castle, Architecture or ruins').click()
+  await page.waitForTimeout(3000)
+  await shot('11-month-map')
   await button('Stays').click()
   await button('Plan A, €570').waitFor()
   await shot('11-month-stays')
@@ -320,6 +412,24 @@ await step('adds every sample trip', async () => {
   await button('Stays').click()
   await page.getByRole('region', { name: 'Fjordtown' }).waitFor()
   await shot('13-small-stays')
+})
+
+// These services belong to others, so one that is down is written here and does not stop a release.
+await step('asks the internet services', async () => {
+  const call = (...args) => page.evaluate((a) => window.planner.call(...a), args)
+  const rates = await call('refreshRates')
+  const found = await call('searchPlaces', 'Vintgar gorge', { lat: 46.4, lon: 14.1 })
+  const { value: { settings } } = await call('load')
+  console.log('     rates:', rates.ok ? `${settings.rates.day}, ${Object.keys(settings.rates.perEuro).length} currencies, 1 EUR = ${settings.rates.perEuro.USD} USD` : rates.error)
+  console.log('     place search:', found.ok ? found.value.slice(0, 2) : found.error)
+  await page.setViewportSize({ width: 1280, height: 874 })
+  await button('Home').click()
+  await button('Hut to hut in the Alps (sample)').click()
+  await button('Map').click()
+  await button('Closer').waitFor()
+  await page.waitForTimeout(6000)
+  console.log('     map:', await page.getByText('The map needs the internet.').count() ? 'not reached' : 'drawn')
+  await shot('14-alps-map')
 })
 
 await step('had no errors on the way', async () => assert.deepEqual(errors, []))

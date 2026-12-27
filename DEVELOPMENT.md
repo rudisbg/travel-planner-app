@@ -12,8 +12,17 @@ Electron, React and TypeScript, with SQLite through Node's own `node:sqlite`. Ne
 | `npm run installer` | Makes the Windows installer in `dist/`. Run it on Windows |
 
 - `src/shared`: dates, costs, comparing stays, the one-sentence reader and the calendar file. No Electron in here.
-- `src/main`: storage, backup and the AI folder. All saved data passes the checks in `src/shared/validate.ts`.
-- `src/renderer`: the screens. Colours, lettering and button shapes are in `src/renderer/src/theme.css`.
+- `src/main`: storage, backup, the AI folder, finding places and exchange rates. All saved data passes the checks in `src/shared/validate.ts`.
+- `src/renderer`: the screens. The map is in `src/renderer/src/map`, with its colours in `style.ts`. Colours, lettering and button shapes are in `src/renderer/src/theme.css`.
+
+The app uses these services, all free and without an account:
+
+| Service | For |
+| --- | --- |
+| [OpenFreeMap](https://openfreemap.org) | The map |
+| [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) | Height lines |
+| [Photon](https://photon.komoot.io) | Finding a place by name. Cities over 30,000 people are in `src/main/cities.txt`, so they need no internet |
+| [Frankfurter](https://frankfurter.dev) | Exchange rates of central banks, twice a day |
 
 Trips are saved in `%APPDATA%\Travel planner\data`. They are never part of this repository. When an update changes how
 trips are saved, it first puts a copy in the `before-update` folder there.

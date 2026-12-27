@@ -3,9 +3,9 @@ import { addDays, rangeLabel } from '../../../shared/dates'
 import { nightsIn } from '../../../shared/stays'
 import { PAYMENTS, PAYMENT_LABEL, type Basis, type Item, type ItemFields, type Lodging, type Payment, type Stop, type Trip } from '../../../shared/types'
 import { BLANK_ITEM, ITEM_CHECKS, itemProblems, pick, settle } from '../../../shared/validate'
-import { useApp } from '../app-context'
+import { useApp, useExchange } from '../app-context'
 import { costLines } from './cost-text'
-import { DateField, Dialog, Field, toNumber } from './controls'
+import { CurrencySelect, DateField, Dialog, Field, toNumber } from './controls'
 import { plain } from './ItemForm'
 
 const BASIS_LABEL: [Basis, string][] = [['total', 'in total'], ['night', 'per night'], ['person', 'per person']]
@@ -15,9 +15,10 @@ const RATING_HINT: Record<Lodging, string> = { room: '8.9 / 10', camp: 'On the p
 /** Adds or edits a stay. With a stop it is an option to compare, and without one it is already booked. */
 export function StayForm({ trip, stay, stop, onClose }: { trip: Trip; stay: Item | null; stop: Stop | null; onClose: () => void }) {
   const { act, say, removeItem } = useApp()
+  const ex = useExchange()
   const option = stop !== null && !stay?.booked
   const first: ItemFields = stay ? (pick(stay, ITEM_CHECKS) as unknown as ItemFields)
-    : { ...BLANK_ITEM, kind: 'stay', booked: !stop, startDate: stop?.startDate ?? null, endDate: stop?.endDate ?? null, place: stop?.place ?? '' }
+    : { ...BLANK_ITEM, kind: 'stay', currency: ex.currency, booked: !stop, startDate: stop?.startDate ?? null, endDate: stop?.endDate ?? null, place: stop?.place ?? '' }
   const [form, setForm] = useState(first)
   const text = (v: number | null): string => (v === null ? '' : String(v))
   const [typed, setTyped] = useState({ price: text(first.price), people: text(first.people), deposit: text(first.deposit) })
@@ -28,7 +29,7 @@ export function StayForm({ trip, stay, stop, onClose }: { trip: Trip; stay: Item
   const type = (key: keyof typeof typed) => (e: { target: { value: string } }): void => { setTyped((t) => ({ ...t, [key]: e.target.value })); setError('') }
   const price = toNumber(typed.price)
   const full = settle({ ...form, price: price === null && form.payment === 'free' ? 0 : price, people: toNumber(typed.people), deposit: toNumber(typed.deposit) })
-  const cost = itemProblems({ ...full, title: full.title || 'x' }).length ? null : costLines(full, trip.people)
+  const cost = itemProblems({ ...full, title: full.title || 'x' }).length ? null : costLines(full, trip.people, ex)
 
   const save = async (): Promise<void> => {
     if (!full.title.trim()) return setError('Give it a name first.')
@@ -46,7 +47,7 @@ export function StayForm({ trip, stay, stop, onClose }: { trip: Trip; stay: Item
 
   return (
     <Dialog title={stay ? `Edit ${stay.title}` : option ? 'Add a stay you found' : 'Add a booked stay'} onClose={onClose} onSubmit={() => void save()} footer={<>
-      <button className="plank-button">{stay ? 'Save' : option ? 'Add to compare' : 'Add to the calendar'}</button>
+      <button className="main-button">{stay ? 'Save' : option ? 'Add to compare' : 'Add to the calendar'}</button>
       <button type="button" className="plain-button" onClick={onClose}>Cancel</button>
       {stay && <button type="button" className="link-button push" onClick={() => { onClose(); removeItem(stay) }}>Remove it</button>}
       {error && <p className="warn" role="alert" style={{ flexBasis: '100%' }}>{error}</p>}
@@ -63,14 +64,15 @@ export function StayForm({ trip, stay, stop, onClose }: { trip: Trip; stay: Item
       </>}
 
       <div className="section-title">Cost</div>
-      <Field label="Price in euros" size="one">{(id) => <input id={id} inputMode="decimal" value={typed.price} onChange={type('price')} />}</Field>
-      <Field label="The price is" size="one">{(id) => (
+      <Field label="Price" size="one">{(id) => <input id={id} inputMode="decimal" value={typed.price} onChange={type('price')} />}</Field>
+      <Field label="Currency" size="one">{(id) => <CurrencySelect id={id} value={form.currency} onChange={(currency) => set({ currency })} />}</Field>
+      <Field label="The price is">{(id) => (
         <select id={id} value={form.basis} onChange={(e) => set({ basis: e.target.value as Basis })}>
           {BASIS_LABEL.map(([b, label]) => <option key={b} value={b}>{label}</option>)}
         </select>
       )}</Field>
-      <Field label="People sharing it" size="one">{(id) => <input id={id} inputMode="numeric" value={typed.people} placeholder={`${trip.people}, everyone`} onChange={type('people')} />}</Field>
-      <Field label="Deposit" size="one">{(id) => <input id={id} inputMode="decimal" value={typed.deposit} onChange={type('deposit')} />}</Field>
+      <Field label="People sharing it">{(id) => <input id={id} inputMode="numeric" value={typed.people} placeholder={`${trip.people}, everyone`} onChange={type('people')} />}</Field>
+      <Field label="Deposit">{(id) => <input id={id} inputMode="decimal" value={typed.deposit} onChange={type('deposit')} />}</Field>
       {cost && <div className="split num" role="status"><b>{cost.total}</b>{cost.rest.length > 0 && <div>{cost.rest.join(', ')}</div>}</div>}
 
       <div className="section-title">Details</div>

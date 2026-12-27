@@ -3,11 +3,14 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { join } from 'node:path'
 import { stayCost, summarise } from '../shared/costs'
 import { rangeLabel } from '../shared/dates'
+import type { Rates } from '../shared/money'
 import { nightBlocks, outsideTrip } from '../shared/plan'
+import { sameName as same, type SpotFields } from '../shared/spots'
 import { MAX_PLANS, planLetter } from '../shared/stays'
-import type { Item, ItemFields, Plan, Trip, TripFields } from '../shared/types'
-import { BLANK_ITEM, ITEM_CHECKS, TRIP_CHECKS, itemProblems, pick, problems, tripProblems } from '../shared/validate'
+import type { Item, ItemFields, Plan, Spot, Trip, TripFields } from '../shared/types'
+import { BLANK_ITEM, ITEM_CHECKS, SPOT_CHECKS, TRIP_CHECKS, itemProblems, pick, problems, spotProblems, tripProblems } from '../shared/validate'
 import guide from './ai-guide.md?raw'
+import { knownZone } from './geo'
 import type { Store } from './store'
 
 const MAX_BYTES = 2_000_000
@@ -29,7 +32,6 @@ interface Report {
 
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
-const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 const systemZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /**
@@ -54,13 +56,14 @@ export class AiFolder {
     writeFileSync(this.at('CLAUDE.md'), 'Read "READ ME FIRST.md" in this folder before doing anything here.\n')
     const items = this.store.items()
     const plans = this.store.plans()
-    const share = this.store.settings().aiShareReferences
+    const spots = this.store.spots()
+    const { aiShareReferences: share, rates } = this.store.settings()
     const names = new Set<string>()
     for (const trip of this.store.trips()) {
       const slug = trip.name.normalize('NFKD').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40) || 'trip'
       const name = `${slug}--${trip.id.slice(0, 8)}.json`
       names.add(name)
-      writeFileSync(this.at('trips', name), JSON.stringify(readable(trip, items.filter((i) => i.tripId === trip.id), plans.filter((p) => p.tripId === trip.id), share), null, 2) + '\n')
+      writeFileSync(this.at('trips', name), JSON.stringify(readable(trip, ...([items, plans, spots].map((list) => list.filter((x) => x.tripId === trip.id)) as [Item[], Plan[], Spot[]]), share, rates), null, 2) + '\n')
     }
     for (const old of readdirSync(this.at('trips'))) {
       if (COPY_NAME.test(old) && !names.has(old)) rmSync(this.at('trips', old), { force: true })
@@ -130,7 +133,8 @@ export class AiFolder {
     const { type, trip: tripRef, plan: letter, ...fields } = entry
     const origin = { source: 'ai', batchId } as const
     if (type === 'trip') {
-      const full = { destinations: '', people: 1, timeZone: systemZone(), notes: '', ...fields } as unknown as TripFields
+      const full = { destinations: '', people: 1, timeZone: '', notes: '', ...fields } as unknown as TripFields
+      full.timeZone ||= knownZone(String(full.name), String(full.destinations))?.zone ?? systemZone()
       fail([...problems(TRIP_CHECKS, fields), ...missing(fields, ['name', 'startDate', 'endDate'])])
       fail(tripProblems(full))
       if (this.store.trips().some((t) => same(t.name, full.name) && t.startDate === full.startDate)) {
@@ -141,7 +145,21 @@ export class AiFolder {
       report.added.push({ id: made.id, title: made.name })
       return
     }
-    if (type !== 'item') throw new Error('"type" must be "trip" or "item"')
+    if (type === 'spot') {
+      fail(missing(fields, ['name', 'category', 'kind', 'lat', 'lon']))
+      const full = { note: '', link: '', ...asSpot(fields) } as unknown as SpotFields
+      fail([...problems(SPOT_CHECKS, asSpot(fields)), ...spotProblems(full)])
+      const { id: tripId, name: tripName } = this.findTrip(tripRef)
+      const twin = this.store.spots().find((s) => s.tripId === tripId && same(s.name, full.name))
+      if (twin) {
+        report.skipped.push(`${full.name}: already on the map of ${tripName}, with id ${twin.id}`)
+        return
+      }
+      const made = this.store.addSpot(tripId, full, null, origin)
+      report.added.push({ id: made.id, title: made.name })
+      return
+    }
+    if (type !== 'item') throw new Error('"type" must be "trip", "item" or "spot"')
     fail([...problems(ITEM_CHECKS, fields), ...missing(fields, ['kind', 'title']), ...perPersonOnly(fields.kind, fields)])
     const trip = this.findTrip(tripRef)
     const full = { ...BLANK_ITEM, ...fields } as ItemFields
@@ -176,8 +194,9 @@ export class AiFolder {
     fail(Object.keys(rest).map((k) => `"${k}" is not understood here. Put new values inside "set"`))
     const trip = this.store.trips().find((t) => t.id === id)
     const item = this.store.items().find((i) => i.id === id)
-    if (typeof id !== 'string' || !(trip || item)) throw new Error('No trip or item has this "id". Use the ids from the files in "trips"')
-    const title = trip?.name ?? item!.title
+    const spot = this.store.spots().find((s) => s.id === id)
+    if (typeof id !== 'string' || !(trip || item || spot)) throw new Error('No trip, item or spot has this "id". Use the ids from the files in "trips"')
+    const title = trip?.name ?? item?.title ?? spot!.name
     let changes: Json = {}
     if (action === 'change') {
       if (!isObject(set) || !Object.keys(set).length) throw new Error('"set" must hold the fields to change')
@@ -185,12 +204,15 @@ export class AiFolder {
       if (trip) {
         fail(problems(TRIP_CHECKS, set))
         fail(tripProblems({ ...(pick(trip, TRIP_CHECKS) as unknown as TripFields), ...set }))
+      } else if (item) {
+        fail([...problems(ITEM_CHECKS, set), ...perPersonOnly(set.kind ?? item.kind, set)])
+        fail(itemProblems({ ...(pick(item, ITEM_CHECKS) as unknown as ItemFields), ...set }))
       } else {
-        fail([...problems(ITEM_CHECKS, set), ...perPersonOnly(set.kind ?? item!.kind, set)])
-        fail(itemProblems({ ...(pick(item!, ITEM_CHECKS) as unknown as ItemFields), ...set }))
+        changes = asSpot(set)
+        fail([...problems(SPOT_CHECKS, changes), ...spotProblems({ ...spot!, ...changes })])
       }
     }
-    this.store.addProposal(batchId, { action, target: trip ? 'trip' : 'item', targetId: id, set: changes })
+    this.store.addProposal(batchId, { action, target: trip ? 'trip' : item ? 'item' : 'spot', targetId: id, set: changes })
     report.waitingForApproval.push(action === 'remove' ? `Remove ${title}` : `Change ${title}: ${Object.keys(changes).join(', ')}`)
   }
 
@@ -216,6 +238,9 @@ export class AiFolder {
   }
 }
 
+/** In the files a spot's type is called "category", because "type" already says what an entry is. */
+const asSpot = ({ category, ...fields }: Json): Json => (category === undefined ? fields : { ...fields, type: category })
+
 const failed = (file: string, problem: string): Report => ({ file, added: [], waitingForApproval: [], skipped: [], problems: [{ entry: 'file', problem }] })
 const missing = (fields: Json, keys: string[]): string[] => keys.filter((k) => fields[k] === undefined).map((k) => `"${k}" is missing`)
 const perPersonOnly = (kind: unknown, fields: Json): string[] =>
@@ -226,8 +251,9 @@ function fail(list: string[]): void {
 }
 
 /** What the AI sees of a trip. Booking references stay out unless they are shared in the settings. */
-function readable(trip: Trip, items: Item[], plans: Plan[], shareReferences: boolean): Json {
-  const costs = summarise(trip, items)
+function readable(trip: Trip, items: Item[], plans: Plan[], spots: Spot[], shareReferences: boolean, rates: Rates | null): Json {
+  const euros = { currency: 'EUR', rates }
+  const costs = summarise(trip, items, euros)
   return {
     id: trip.id,
     ...pick(trip, TRIP_CHECKS),
@@ -251,8 +277,12 @@ function readable(trip: Trip, items: Item[], plans: Plan[], shareReferences: boo
         ...(shareReferences ? { reference } : { hasReference: Boolean(reference) }),
         hasTicketFile: item.tickets.length > 0,
         addedByAi: item.source === 'ai',
-        ...(item.kind === 'stay' ? { costSplit: stayCost(item, trip.people) } : {})
+        ...(item.kind === 'stay' ? { costSplit: stayCost(item, trip.people, euros) } : {})
       }
+    }),
+    spots: spots.map((spot) => {
+      const { type, ...fields } = pick(spot, SPOT_CHECKS)
+      return { id: spot.id, category: type, ...fields, trailMeters: spot.trail?.meters ?? null, inCalendarAs: spot.itemId, addedByAi: spot.source === 'ai' }
     })
   }
 }

@@ -38,16 +38,38 @@ export const weekday = (day: string): string => WEEKDAYS[weekdayIndex(day)]!
 export const dateNumber = (day: string): number => parts(day)[2]
 export const monthName = (day: string): string => MONTHS[parts(day)[1] - 1]!
 
-/** "16/06/2027" */
-export const fullDay = (day: string): string => day.split('-').reverse().join('/')
+/** The ways a date can be written. The settings page offers them. */
+export const DATE_FORMATS = ['31/12/2027', '31.12.2027', '12/31/2027', '2027-12-31'] as const
+export type DateFormat = (typeof DATE_FORMATS)[number]
+
+interface Written { full: (y: string, m: string, d: string) => string; short: (m: string, d: string) => string; order: 'dmy' | 'mdy' | 'ymd'; mark: string; hint: string; words: string }
+const WRITTEN: Record<DateFormat, Written> = {
+  '31/12/2027': { full: (y, m, d) => `${d}/${m}/${y}`, short: (m, d) => `${d}/${m}`, order: 'dmy', mark: '/', hint: 'dd/mm/yyyy', words: 'day/month/year' },
+  '31.12.2027': { full: (y, m, d) => `${d}.${m}.${y}`, short: (m, d) => `${d}.${m}.`, order: 'dmy', mark: '.', hint: 'dd.mm.yyyy', words: 'day.month.year' },
+  '12/31/2027': { full: (y, m, d) => `${m}/${d}/${y}`, short: (m, d) => `${m}/${d}`, order: 'mdy', mark: '/', hint: 'mm/dd/yyyy', words: 'month/day/year' },
+  '2027-12-31': { full: (y, m, d) => `${y}-${m}-${d}`, short: (m, d) => `${m}-${d}`, order: 'ymd', mark: '-', hint: 'yyyy-mm-dd', words: 'year-month-day' }
+}
+// Every screen writes dates, so the chosen way is kept here instead of being passed along everywhere.
+let written = WRITTEN['31/12/2027']
+export const writeDatesAs = (format: DateFormat): void => { written = WRITTEN[format] ?? WRITTEN['31/12/2027'] }
+export const dateStyle = (): Pick<Written, 'order' | 'mark' | 'hint' | 'words'> => written
+
+/** "16/06/2027", or as chosen in the settings. */
+export const fullDay = (day: string): string => written.full(...(day.split('-') as [string, string, string]))
 /** "16/06" */
-export const shortDay = (day: string): string => fullDay(day).slice(0, 5)
+export const shortDay = (day: string): string => written.short(...(day.split('-').slice(1) as [string, string]))
 /** "Wed 16/06" */
 export const longDay = (day: string): string => `${weekday(day)} ${shortDay(day)}`
-/** Reads a day typed as 12/06/2027, 12.6.2027 or 12-06-2027. Null when it is not finished or does not exist. */
+
+/**
+ * Reads a typed day such as 12/06/2027, 12.6.2027 or 12-06-2027, in the order chosen in the settings. One that starts
+ * with the year is always clear. Null when it is not finished or does not exist.
+ */
 export function readDay(typed: string): string | null {
-  const m = typed.trim().match(/^(\d{1,2})[\s./-]+(\d{1,2})[\s./-]+([1-9]\d{3})$/)
-  return m && toDay(Number(m[3]), Number(m[2]), Number(m[1]))
+  const [a, b, c, ...more] = typed.trim().replace(/\.$/, '').split(/[\s./-]+/)
+  if (!a || !b || !c || more.length || ![a, b, c].every((x) => /^\d+$/.test(x))) return null
+  const [year, month, date] = a.length === 4 ? [a, b, c] : written.order === 'mdy' ? [c, a, b] : [c, b, a]
+  return /^[1-9]\d{3}$/.test(year) && month.length < 3 && date.length < 3 ? toDay(Number(year), Number(month), Number(date)) : null
 }
 /** "12/06/2027 to 19/06/2027" */
 export const rangeLabel = (from: string, to: string): string => (from === to ? fullDay(from) : `${fullDay(from)} to ${fullDay(to)}`)

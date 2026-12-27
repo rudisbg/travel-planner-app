@@ -1,4 +1,6 @@
 import { isDay, isTime, isZone } from './dates'
+import { CURRENCIES } from './money'
+import { SPOT_TYPES, SPOT_TYPE_NAMES, kindsOf, type SpotFields } from './spots'
 import { BASES, KINDS, LODGINGS, PAYMENTS, type ItemFields, type StopFields, type TripFields } from './types'
 
 // One set of checks for everything that gets saved, whoever sends it: the
@@ -14,7 +16,7 @@ const day: Check = (v) => (isDay(v) ? null : 'must be a real day written as YYYY
 const time: Check = (v) => (isTime(v) ? null : 'must be a time written as HH:MM, from 00:00 to 23:59')
 const zone: Check = (v) => (isZone(v) ? null : 'must be a time zone name such as Europe/Vienna')
 const money: Check = (v) =>
-  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10_000_000 ? null : 'must be a number of euros, 0 or more'
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10_000_000_000 ? null : 'must be a number, 0 or more'
 const whole = (min: number, max: number): Check => (v) =>
   Number.isInteger(v) && (v as number) >= min && (v as number) <= max ? null : `must be a whole number from ${min} to ${max}`
 const oneOf = (list: readonly string[]): Check => (v) => (list.includes(v as string) ? null : `must be one of: ${list.join(', ')}`)
@@ -39,11 +41,18 @@ export const ITEM_CHECKS: Checks<ItemFields> = {
   startDate: orNull(day), startTime: orNull(time), endDate: orNull(day), endTime: orNull(time),
   startZone: orNull(zone), endZone: orNull(zone),
   place: text(500), endPlace: text(500), info: text(20_000), reference: text(200), link,
-  price: orNull(money), basis: oneOf(BASES), people: orNull(whole(1, 100)), deposit: orNull(money),
+  price: orNull(money), currency: oneOf(CURRENCIES), basis: oneOf(BASES), people: orNull(whole(1, 100)), deposit: orNull(money),
   rating: text(100), payment: oneOf(PAYMENTS)
 }
 
 export const STOP_CHECKS: Checks<StopFields> = { place: text(500), startDate: day, endDate: day, lodging: oneOf(LODGINGS) }
+
+const between = (min: number, max: number): Check => (v) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? null : `must be a number from ${min} to ${max}`
+
+export const SPOT_CHECKS: Checks<SpotFields> = {
+  name, type: oneOf(SPOT_TYPE_NAMES), kind: text(60), lat: between(-90, 90), lon: between(-180, 180), note: text(20_000), link
+}
 
 /** Names every problem with the given fields. An empty list means they can be saved. */
 export function problems<T>(checks: Checks<T>, fields: Record<string, unknown>): string[] {
@@ -87,6 +96,12 @@ export function stopProblems(stop: StopFields): string[] {
   return out
 }
 
+export function spotProblems(spot: SpotFields): string[] {
+  const out = problems(SPOT_CHECKS, pick(spot, SPOT_CHECKS))
+  if (!out.length && !kindsOf(spot.type).includes(spot.kind)) out.push(`"kind" of a ${spot.type} place must be one of: ${SPOT_TYPES[spot.type].kinds.join(', ')}`)
+  return out
+}
+
 /** Only a stay is priced for the group. Everything else is per person, whatever was asked for. */
 export function settle<T extends ItemFields>(item: T): T {
   if (item.kind === 'stay') return { ...item, startTime: null, endTime: null, startZone: null, endZone: null }
@@ -100,5 +115,5 @@ export function pick<T extends object>(from: T, checks: Checks<T>): Record<strin
 export const BLANK_ITEM: ItemFields = {
   kind: 'activity', title: '', booked: false, startDate: null, startTime: null, endDate: null, endTime: null,
   startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '', link: '',
-  price: null, basis: 'total', people: null, deposit: null, rating: '', payment: ''
+  price: null, currency: 'EUR', basis: 'total', people: null, deposit: null, rating: '', payment: ''
 }

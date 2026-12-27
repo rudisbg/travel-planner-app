@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { rangeLabel } from '../../shared/dates'
+import { rangeLabel, writeDatesAs } from '../../shared/dates'
 import { notesSince } from '../../shared/notes'
-import type { Item, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
+import type { Item, ItemFields, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 import { Context, type AppContext, type Place, type Tab, type Toast } from './app-context'
 import { Bar } from './parts/Bar'
 import { ItemForm } from './parts/ItemForm'
 import { NOTES, PatchNotes } from './parts/PatchNotes'
 import { StayForm } from './parts/StayForm'
 import { TripForm } from './parts/TripForm'
-import { Contours } from './parts/wood'
 import { Calendar } from './screens/Calendar'
+import { TripMap } from './screens/Map'
 import { Overview } from './screens/Overview'
 import { SettingsPage } from './screens/Settings'
 import { Stays } from './screens/Stays'
 import { Trips } from './screens/Trips'
 
-type Form = { type: 'item'; trip: Trip; item: Item | null } | { type: 'stay'; trip: Trip; stay: Item | null; stop: Stop | null } | { type: 'trip'; trip: Trip | null }
+type Form = { type: 'item'; trip: Trip; item: Item | null; start?: Partial<ItemFields>; onAdded?: (id: string) => void } | { type: 'stay'; trip: Trip; stay: Item | null; stop: Stop | null } | { type: 'trip'; trip: Trip | null }
 
 export function App() {
   const [data, setData] = useState<Snapshot | null>(null)
@@ -66,7 +66,7 @@ export function App() {
 
   const context = useMemo<AppContext | null>(() => data && {
     data, update, act, go: setPlace, say: setToast,
-    editItem: (trip, item) => setForm(item?.kind === 'stay' ? { type: 'stay', trip, stay: item, stop: null } : { type: 'item', trip, item }),
+    editItem: (trip, item, start, onAdded) => setForm(item?.kind === 'stay' ? { type: 'stay', trip, stay: item, stop: null } : { type: 'item', trip, item, start, onAdded }),
     editStay: (trip, stay, stop) => setForm({ type: 'stay', trip, stay, stop }),
     editTrip: (trip) => setForm({ type: 'trip', trip }),
     removeItem: (item) => void act('removeItem', item.id).then((done) => {
@@ -76,17 +76,19 @@ export function App() {
 
   if (!data || !context) return toast ? <p className="page" role="alert">{toast.text}</p> : null
 
+  // Every date below is written this way.
+  writeDatesAs(data.settings.dateFormat)
+
   const trip = place.at === 'trip' ? data.trips.find((t) => t.id === place.id) : undefined
-  const tabs: [Tab, string][] = [['overview', 'Overview'], ['calendar', 'Calendar'], ['stays', 'Stays']]
+  const tabs: [Tab, string][] = [['overview', 'Overview'], ['calendar', 'Calendar'], ['stays', 'Stays'], ['map', 'Map']]
 
   return (
     <Context value={context}>
       <div className="app">
-        <Contours />
         {update.step === 'ready' && !later && (
           <div className="update" role="status">
             <span>Version {update.version} is ready. Your trips stay as they are.</span>
-            <button className="plank-button" onClick={() => void act('installUpdate')}>Restart and update</button>
+            <button className="main-button" onClick={() => void act('installUpdate')}>Restart and update</button>
             <button className="plain-button" onClick={() => setLater(true)}>When I close the app</button>
           </div>
         )}
@@ -98,12 +100,12 @@ export function App() {
               <button onClick={() => context.editTrip(trip)}>Edit trip</button>
             </nav>
           </Bar>
-          <main className="page">
-            {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
+          <main className={'page' + (place.tab === 'overview' ? ' overview' : place.tab === 'map' ? ' map-page' : '')}>
+            {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'map' ? <TripMap key={trip.id} trip={trip} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
           </main>
         </> : place.at === 'settings' ? <SettingsPage /> : <Trips />}
 
-        {form?.type === 'item' && <ItemForm {...form} onClose={() => setForm(null)} onAdded={(itemId) => setPlace((p) => (p.at === 'trip' && p.tab === 'calendar' ? { ...p, itemId } : p))} />}
+        {form?.type === 'item' && <ItemForm {...form} onClose={() => setForm(null)} onAdded={(itemId) => { form.onAdded?.(itemId); setPlace((p) => (p.at === 'trip' && p.tab === 'calendar' ? { ...p, itemId } : p)) }} />}
         {form?.type === 'stay' && <StayForm {...form} onClose={() => setForm(null)} />}
         {updated && <PatchNotes news={news} onClose={() => void act('notesSeen')} />}
         {form?.type === 'trip' && <TripForm trip={form.trip} onClose={() => setForm(null)} />}

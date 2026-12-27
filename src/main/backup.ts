@@ -1,7 +1,8 @@
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { UserError, type Store } from './store'
+import type { Store } from './store'
+import { UserError } from './user-error'
 
 const stamp = (now: Date): string => {
   const p = (n: number): string => String(n).padStart(2, '0')

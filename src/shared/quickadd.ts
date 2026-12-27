@@ -1,4 +1,5 @@
-import { addDays, dayRange, daysBetween, isDay, longDay, rangeLabel, shortDay, toDay, weekdayIndex } from './dates'
+import { addDays, dateStyle, dayRange, daysBetween, isDay, longDay, rangeLabel, shortDay, toDay, weekdayIndex } from './dates'
+import { CURRENCIES, money } from './money'
 import type { ItemFields, Kind, Trip } from './types'
 
 export interface QuickAdd {
@@ -13,6 +14,7 @@ export interface QuickAdd {
   endPlace: string
   /** For one person. */
   price: number | null
+  currency: string
   /** Why it can't be added yet. Empty when it can. */
   problem: string
   /** Something worth knowing about how the sentence was read. */
@@ -47,18 +49,26 @@ const KIND_WORDS: [RegExp, Kind][] = [
 const STAY = rx('hotel|hostel|apartment|airbnb|guest\\s?house|cabin|mountain hut|campsite|camping|villa|motel|stay')
 const TRAVEL: Kind[] = ['flight', 'train', 'bus', 'ferry', 'drive']
 
+// Words that say which money it is. "Kr" is left out, because four countries use it.
+const SIGNS: Record<string, string> = { '€': 'EUR', '£': 'GBP', $: 'USD', '¥': 'JPY', euro: 'EUR', euros: 'EUR', yen: 'JPY', pounds: 'GBP', dollars: 'USD' }
+/** Lets a pattern match capitals too, without doing that for the whole expression. */
+const either = (body: string): string => body.replace(/(?<!\\)[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)
+// These are also words, as in "all 5 museums" and "try 3 wines", so they only count in capitals.
+const ALSO_WORDS = ['ALL', 'TRY', 'MAD', 'COP', 'PEN', 'CAD']
+const CODE = [...ALSO_WORDS, either([...CURRENCIES.filter((c) => !ALSO_WORDS.includes(c)).map((c) => c.toLowerCase()), 'euros?', 'yen', 'pounds', 'dollars'].join('|'))].join('|')
+
 interface Token { at: number; end: number; days?: string[]; time?: string; weekday?: number }
 
 /**
  * Reads one sentence such as "concert nov 22 20:00" into a booking for a trip.
  * What is left after the day, time and price becomes the title. Stays are not added here.
  */
-export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
+export function parseQuickAdd(raw: string, trip: TripDates, currency = 'EUR'): QuickAdd | null {
   if (!raw.trim()) return null
   let text = ' ' + raw.trim().replace(/\s+/g, ' ') + ' '
   const out: QuickAdd = {
     kind: 'activity', title: '', booked: false, startDate: null, startTime: null, endDate: null, endTime: null,
-    place: '', endPlace: '', price: null, problem: '', hint: ''
+    place: '', endPlace: '', price: null, currency, problem: '', hint: ''
   }
   /** Runs fn on the first match and cuts it out, unless fn returns false. */
   const take = (re: RegExp, fn: (m: RegExpMatchArray) => boolean | void): void => {
@@ -68,14 +78,15 @@ export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
 
   const kindOf = (s: string): Kind => KIND_WORDS.find(([re]) => re.test(s))?.[1] ?? 'activity'
   let daily = false
-  const per = '(?:\\s*(each|pp|a head|(?:per|a|/)\\s*(?:person|day)))?'
-  const setPrice = (n: string, unit?: string): void => {
+  const per = either('(?:\\s*(each|pp|a head|(?:per|a|/)\\s*(?:person|day)))?')
+  const amount = '(\\d+(?:[.,]\\d{1,2})?)'
+  const setPrice = (n: string, sign: string, unit?: string): void => {
     out.price = Number(n.replace(',', '.'))
+    out.currency = SIGNS[sign.toLowerCase()] ?? sign.toUpperCase()
     daily = /day/i.test(unit ?? '')
   }
-  const amount = '(\\d+(?:[.,]\\d{1,2})?)'
-  take(new RegExp(`€\\s?${amount}${per}${R}`, 'iu'), (m) => setPrice(m[1]!, m[2]))
-  if (out.price === null) take(new RegExp(`${L}${amount}\\s?(?:€|eur(?:os?)?${R})${per}`, 'iu'), (m) => setPrice(m[1]!, m[2]))
+  take(new RegExp(`(?:([€£$¥])|${L}(${CODE}))\\s?${amount}${per}${R}`, 'u'), (m) => setPrice(m[3]!, (m[1] ?? m[2])!, m[4]))
+  if (out.price === null) take(new RegExp(`${L}${amount}\\s?(?:([€£$¥])|(${CODE})${R})${per}`, 'u'), (m) => setPrice(m[1]!, (m[2] ?? m[3])!, m[4]))
 
   let nights = 0
   take(rx('(?:for\\s+)?(\\d{1,2})\\s*nights?'), (m) => { nights = Number(m[1]) })
@@ -90,7 +101,7 @@ export function parseQuickAdd(raw: string, trip: TripDates): QuickAdd | null {
   out.kind = kindOf(text)
   if (daily && out.price !== null) {
     const days = rentalDays(out)
-    out.hint = `€${out.price} a day for ${days} ${days === 1 ? 'day' : 'days'}.`
+    out.hint = `${money(out.price, out.currency)} a day for ${days} ${days === 1 ? 'day' : 'days'}.`
     out.price = Math.round(out.price * days * 100) / 100
   }
   out.title = capital(text)
@@ -150,7 +161,10 @@ function findTokens(text: string, trip: TripDates): Token[] {
   scan(rx(`${DATE}${TO}${DATE}\\s+${MONTH}${YEAR}`), (m) => pair(day(m[1]!, month(m[3]!), m[4]), day(m[2]!, month(m[3]!), m[4])))
   scan(rx(`${MONTH}\\s+${DATE}${YEAR}`), (m) => single(day(m[2]!, month(m[1]!), m[3])))
   scan(rx(`${DATE}\\s+(?:of\\s+)?${MONTH}${YEAR}`), (m) => single(day(m[1]!, month(m[2]!), m[3])))
-  scan(rx('(\\d{1,2})[./](\\d{1,2})(?:[./](20\\d{2}))?\\.?'), (m) => single(day(m[1]!, Number(m[2]), m[3])))
+  const monthFirst = dateStyle().order === 'mdy'
+  scan(rx('(\\d{1,2})[./](\\d{1,2})(?:[./](20\\d{2}))?\\.?'), (m) => single(monthFirst ? day(m[2]!, Number(m[1]), m[3]) : day(m[1]!, Number(m[2]), m[3])))
+  // A price is never written like this, but a range of days such as "14-06" could be.
+  if (dateStyle().order === 'ymd') scan(rx('(\\d{2})-(\\d{2})'), (m) => single(day(m[2]!, Number(m[1]))))
   scan(rx('day\\s+(\\d{1,2})'), (m) => (Number(m[1]) > 0 ? { days: [addDays(trip.startDate, Number(m[1]) - 1)] } : null))
   if (!found.some((f) => f.days)) {
     const weekday = (m: RegExpMatchArray): Omit<Token, 'at' | 'end'> => ({ weekday: WEEKDAYS.indexOf(m[1]!.slice(0, 3).toLowerCase()) })

@@ -3,12 +3,15 @@
 A free Windows app for planning trips, alone or with a group. It keeps flights, stays, plans and
 costs in one place instead of in a spreadsheet.
 
-- **Overview:** every day of the trip, what is still missing, and what it costs per person.
+- **Overview:** every place of the trip, what is still missing, and what it costs per person.
 - **Calendar:** add things in one sentence, such as `concert nov 22 20:00`, and export them to Google Calendar.
 - **Stays:** compare places to sleep, split the price over the group, and try out different plans.
+- **Map:** save places to eat, see, hike and swim, add trail files, and send everything to Google Maps on your phone.
+- **Money:** type prices in any currency and see them in your own.
 - **AI chats:** let an AI chat you already use add ideas to a trip. You can undo them.
 
-Your trips stay on your own computer.
+Your trips stay on your own computer. The map, the place search and the exchange rates come from free services on the
+internet, which see the part of the map you look at and the place names that are looked up. They never get your bookings.
 
 ## Install
 
@@ -19,4 +22,4 @@ After that it updates itself. See the [patch notes](CHANGELOG.md) for what chang
 
 ---
 
-For the code, see [DEVELOPMENT.md](DEVELOPMENT.md). For the photos and lettering, see [their licences](licenses/THIRD-PARTY.md).
+For the code, see [DEVELOPMENT.md](DEVELOPMENT.md). For the photos, lettering and map, see [their licences](licenses/THIRD-PARTY.md).

@@ -1,5 +1,6 @@
 import { addDays, daysBetween } from './dates'
 import { stayCost } from './costs'
+import { EUROS, roundMoney, type Exchange } from './money'
 import { tripNights } from './plan'
 import type { Item, Plan, Stop, Trip } from './types'
 
@@ -10,31 +11,40 @@ export const planLetter = (index: number): string => String.fromCharCode(65 + in
 export const MAX_PLANS = 8
 
 export const bookedStays = (items: Item[]): Item[] => items.filter((i) => i.kind === 'stay' && i.booked)
+/** The booked stays that a plan counts with. A fresh plan only knows the ones that were booked in it. */
+export const bookedIn = (plan: Plan, items: Item[]): Item[] =>
+  bookedStays(items).filter((i) => !plan.fresh || plan.stops.some((s) => s.id === i.stopId))
 /** Stays that are still being compared for a stop. */
 export const optionsOf = (stop: Stop, items: Item[]): Item[] => items.filter((i) => i.stopId === stop.id && !i.booked)
 /** Stops that still need a decision. One with a booked stay is settled, and the booked stay speaks for it. */
 export const openStops = (plan: Plan, items: Item[]): Stop[] =>
   plan.stops.filter((s) => !items.some((i) => i.stopId === s.id && i.booked)).sort((a, b) => a.startDate.localeCompare(b.startDate))
 
-export interface PlanCost { total: number; perPerson: number; picked: number }
+export interface PlanCost {
+  total: number
+  perPerson: number
+  picked: number
+  /** Prices left out because there is no rate for their currency yet. */
+  unknown: number
+}
+
+/** Adds up stays in one currency. */
+export function staysCost(stays: Item[], tripPeople: number, ex: Exchange = EUROS): Omit<PlanCost, 'picked'> {
+  const costs = stays.map((i) => stayCost(i, tripPeople, ex)).filter((c) => c !== null)
+  const known = costs.filter((c) => c.currency === ex.currency)
+  const sum = (key: 'total' | 'perPerson'): number => roundMoney(known.reduce((n, c) => n + c[key], 0), ex.currency)
+  return { total: sum('total'), perPerson: sum('perPerson'), unknown: costs.length - known.length }
+}
 
 /** What the picked options of a plan cost together. Undecided stops add nothing. */
-export function planCost(plan: Plan, items: Item[], tripPeople: number): PlanCost {
-  const out: PlanCost = { total: 0, perPerson: 0, picked: 0 }
-  for (const stop of openStops(plan, items)) {
-    const pick = optionsOf(stop, items).find((i) => i.id === stop.pickedId)
-    if (!pick) continue
-    out.picked++
-    const cost = stayCost(pick, tripPeople)
-    out.total += cost?.total ?? 0
-    out.perPerson += cost?.perPerson ?? 0
-  }
-  return out
+export function planCost(plan: Plan, items: Item[], tripPeople: number, ex: Exchange = EUROS): PlanCost {
+  const picks = openStops(plan, items).flatMap((s) => optionsOf(s, items).find((i) => i.id === s.pickedId) ?? [])
+  return { ...staysCost(picks, tripPeople, ex), picked: picks.length }
 }
 
 /** Nights that neither a booked stay nor a stop covers, and nights covered more than once. */
 export function coverage(trip: Dates, plan: Plan, items: Item[]): { gaps: string[]; twice: string[] } {
-  const spans: { startDate: string | null; endDate: string | null }[] = [...bookedStays(items), ...openStops(plan, items)]
+  const spans: { startDate: string | null; endDate: string | null }[] = [...bookedIn(plan, items), ...openStops(plan, items)]
   const times = (night: string): number => spans.filter((s) => s.startDate && s.endDate && s.startDate <= night && night < s.endDate).length
   const nights = tripNights(trip)
   return { gaps: nights.filter((n) => !times(n)), twice: nights.filter((n) => times(n) > 1) }

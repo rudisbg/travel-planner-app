@@ -1,13 +1,14 @@
 import { useState } from 'react'
-import { euros, stayCost } from '../../../shared/costs'
+import { stayCost } from '../../../shared/costs'
 import { addDays, dateNumber, daysBetween, listDays, longDay, monthName, shortDay, weekday } from '../../../shared/dates'
+import { money } from '../../../shared/money'
 import { calendarRows, inWeeks, stayName, tripNights } from '../../../shared/plan'
-import { MAX_PLANS, bookedStays, coverage, moveStop, nextStop, nightsIn, openStops, optionsOf, planCost, planLetter, searchLinks, withAirBaltic } from '../../../shared/stays'
+import { MAX_PLANS, bookedIn, bookedStays, coverage, moveStop, nextStop, nightsIn, openStops, optionsOf, planCost, planLetter, searchLinks, staysCost, withAirBaltic } from '../../../shared/stays'
 import { LODGINGS, LODGING_LABEL, PAYMENT_LABEL, type Item, type Lodging, type Plan, type Stop, type Trip } from '../../../shared/types'
-import { useApp } from '../app-context'
+import { useApp, useExchange } from '../app-context'
 import { costLines } from '../parts/cost-text'
 import { RATING_LABEL } from '../parts/StayForm'
-import { SignHeading } from '../parts/wood'
+import { Heading } from '../parts/Heading'
 
 const nightsText = (n: number): string => (n === 1 ? '1 night' : `${n} nights`)
 
@@ -16,6 +17,7 @@ const lastPlan = new Map<string, string>()
 
 export function Stays({ trip }: { trip: Trip }) {
   const { data, act, say, editStay } = useApp()
+  const ex = useExchange()
   const items = data.items.filter((i) => i.tripId === trip.id)
   const plans = data.plans.filter((p) => p.tripId === trip.id)
   const [chosen, setChosen] = useState(lastPlan.get(trip.id))
@@ -23,11 +25,15 @@ export function Stays({ trip }: { trip: Trip }) {
   const show = (id: string): void => { lastPlan.set(trip.id, id); setChosen(id) }
   if (!plan) return null
 
-  const booked = bookedStays(items)
+  const booked = bookedIn(plan, items)
+  // An empty plan starts from nothing, also when stays are booked already.
+  const leftOut = bookedStays(items).filter((i) => !booked.includes(i))
   const undated = items.filter((i) => i.kind === 'stay' && !i.booked && !i.startDate)
   const stops = openStops(plan, items)
-  const cost = planCost(plan, items, trip.people)
-  const sum = (key: 'total' | 'perPerson'): number => booked.reduce((n, i) => n + (stayCost(i, trip.people)?.[key] ?? 0), cost[key])
+  const cost = planCost(plan, items, trip.people, ex)
+  const fixed = staysCost(booked, trip.people, ex)
+  const sum = (key: 'total' | 'perPerson'): number => fixed[key] + cost[key]
+  const unknown = fixed.unknown + cost.unknown
   const next = nextStop(trip, plan, items)
   const nights = tripNights(trip)
 
@@ -50,20 +56,21 @@ export function Stays({ trip }: { trip: Trip }) {
           <div>{nightsText(nights.length)}, {trip.people === 1 ? '1 person' : `${trip.people} people`}</div>
         </div>
         <div className="push sum num">
-          <b>{euros(sum('total'))}</b>
+          <b>{money(sum('total'), ex.currency)}</b>
           <div>
-            {trip.people > 1 && sum('total') > 0 && `${euros(sum('perPerson'))} per person, `}
+            {trip.people > 1 && sum('total') > 0 && `${money(sum('perPerson'), ex.currency)} per person, `}
             {[booked.length > 0 && `${booked.length} booked`, stops.length > 0 && `${cost.picked} of ${stops.length} picked`].filter(Boolean).join(', ') || 'nothing added yet'}
+            {unknown > 0 && `, ${unknown === 1 ? '1 price' : `${unknown} prices`} left out without an exchange rate`}
           </div>
         </div>
       </div>
 
       <div className="row" role="group" aria-label="Plans">
         {plans.map((p, i) => {
-          const c = planCost(p, items, trip.people)
+          const c = planCost(p, items, trip.people, ex)
           return (
-            <button key={p.id} className={p === plan ? 'plank-button num' : 'plain-button num'} aria-pressed={p === plan} onClick={() => show(p.id)}>
-              Plan {planLetter(i)}{c.picked > 0 && `, ${euros(c.total)}`}
+            <button key={p.id} className={p === plan ? 'main-button num' : 'plain-button num'} aria-pressed={p === plan} onClick={() => show(p.id)}>
+              Plan {planLetter(i)}{c.picked > 0 && `, ${money(c.total, ex.currency)}`}
             </button>
           )
         })}
@@ -74,14 +81,21 @@ export function Stays({ trip }: { trip: Trip }) {
         {plans.length > 1 && <button className="link-button" onClick={() => void removePlan()}>Remove plan {planLetter(plans.indexOf(plan))}</button>}
       </div>
 
+      {leftOut.length > 0 && (
+        <p>
+          Every night is free to plan again here. {leftOut.map((i) => i.title).join(', ')} {leftOut.length === 1 ? 'stays' : 'stay'} booked, in the calendar and the other plans.{' '}
+          <button className="link-button" onClick={() => void act('setPlanFresh', plan.id, false).then((done) => done && say({ text: 'This plan counts with your booked stays now.', undo: () => void act('setPlanFresh', plan.id, true) }))}>Count with {leftOut.length === 1 ? 'it' : 'them'} in this plan too</button>
+        </p>
+      )}
+
       <Strip trip={trip} plan={plan} items={items} />
 
       {booked.length > 0 && <>
-        <SignHeading>Booked</SignHeading>
+        <Heading>Booked</Heading>
         <section className="card" aria-label="Booked stays"><ul className="lines">{booked.map((i) => <Booked key={i.id} trip={trip} stay={i} items={items} onFree={show} />)}</ul></section>
       </>}
 
-      {stops.length > 0 && <SignHeading flip>Still deciding</SignHeading>}
+      {stops.length > 0 && <Heading>Still deciding</Heading>}
       {stops.map((s) => <StopCard key={s.id} trip={trip} stop={s} stops={stops} options={optionsOf(s, items)} />)}
       {undated.length > 0 && (
         <section className="card">
@@ -92,10 +106,10 @@ export function Stays({ trip }: { trip: Trip }) {
 
       <div className="row">
         {next && <>
-          <button className="plank-button" onClick={() => void act('addStop', plan.id, { place: '', lodging: 'room', ...next })}>{stops.length || booked.length ? 'Add the next stay' : 'Add your first stay'}</button>
+          <button className="main-button" onClick={() => void act('addStop', plan.id, { place: '', lodging: 'room', ...next })}>{stops.length || booked.length ? 'Add the next stay' : 'Add your first stay'}</button>
           <span>{coverage(trip, plan, items).gaps.length ? `It starts on ${shortDay(next.startDate)}, the first night without one.` : 'Every night is covered, so this one is another choice for the same nights.'}</span>
         </>}
-        <button className="plain-button push" onClick={() => editStay(trip, null, null)}>Add a stay you already booked</button>
+        {!plan.fresh && <button className="plain-button push" onClick={() => editStay(trip, null, null)}>Add a stay you already booked</button>}
       </div>
     </div>
   )
@@ -108,7 +122,7 @@ function Strip({ trip, plan, items }: { trip: Trip; plan: Plan; items: Item[] })
   const weeks = inWeeks(trip)
   const inTrip = (night: string): boolean => night >= trip.startDate && night < trip.endDate
   const bars = [
-    ...bookedStays(items).filter((i) => i.startDate && i.endDate).map((i) => ({ id: i.id, from: i.startDate!, to: i.endDate!, look: ' booked', text: `${stayName(i)}, booked` })),
+    ...bookedIn(plan, items).filter((i) => i.startDate && i.endDate).map((i) => ({ id: i.id, from: i.startDate!, to: i.endDate!, look: ' booked', text: `${stayName(i)}, booked` })),
     ...openStops(plan, items).map((s) => {
       const pick = optionsOf(s, items).find((i) => i.id === s.pickedId)
       return { id: s.id, from: s.startDate, to: s.endDate, look: pick ? '' : ' open', text: [s.place || (pick ? '' : 'New stay'), pick?.title].filter(Boolean).join(', ') }
@@ -139,7 +153,7 @@ function Strip({ trip, plan, items }: { trip: Trip; plan: Plan; items: Item[] })
 
 function Booked({ trip, stay, items, onFree }: { trip: Trip; stay: Item; items: Item[]; onFree: (planId: string) => void }) {
   const { act, data, go, say, editStay } = useApp()
-  const cost = costLines(stay, trip.people)
+  const cost = costLines(stay, trip.people, useExchange())
   const others = stay.stopId ? items.filter((i) => i.stopId === stay.stopId && i.id !== stay.id && !i.booked).length : 0
   const free = async (): Promise<void> => {
     if (!(await act('changeItem', stay.id, { booked: false }))) return
@@ -178,6 +192,7 @@ function Stepper({ label, less, more, onLess, onMore, children }: { label: strin
 }
 
 function StopCard({ trip, stop, stops, options }: { trip: Trip; stop: Stop; stops: Stop[]; options: Item[] }) {
+  const ex = useExchange()
   const { act, say, editStay } = useApp()
   const [place, setPlace] = useState(stop.place)
   const [saved, setSaved] = useState(stop.place)
@@ -242,7 +257,7 @@ function StopCard({ trip, stop, stops, options }: { trip: Trip; stop: Stop; stop
             <thead><tr><th scope="col">Stay</th><th scope="col">{RATING_LABEL[stop.lodging]}</th><th scope="col">Payment</th><th scope="col">Total</th><th scope="col">A night</th>{group && <><th scope="col">Per person</th><th scope="col">Per person a night</th></>}<th scope="col">Choice</th></tr></thead>
             <tbody>
               {options.map((i) => {
-                const c = stayCost(i, trip.people)
+                const c = stayCost(i, trip.people, ex)
                 const on = i.id === stop.pickedId
                 return (
                   <tr key={i.id} className={on ? 'on' : undefined}>
@@ -256,10 +271,10 @@ function StopCard({ trip, stop, stops, options }: { trip: Trip; stop: Stop; stop
                     </th>
                     <td>{i.rating || '–'}</td>
                     <td>{i.payment ? PAYMENT_LABEL[i.payment] : '–'}</td>
-                    <td><b>{c ? euros(c.total) : '–'}</b></td>
-                    <td>{c?.perNight != null ? euros(c.perNight) : '–'}</td>
-                    {group && <><td>{c ? euros(c.perPerson) : '–'}</td><td>{c?.perPersonNight != null ? euros(c.perPersonNight) : '–'}</td></>}
-                    <td><button className={on ? 'plank-button' : 'plain-button'} aria-pressed={on} aria-label={on ? `Unpick ${i.title}` : `Pick ${i.title}`} onClick={() => void act('pickStay', stop.id, on ? null : i.id)}>{on ? 'Picked' : 'Pick'}</button></td>
+                    <td><b>{c ? money(c.total, c.currency) : '–'}</b>{i.price !== null && c && c.currency !== i.currency && <small>entered as {money(i.price, i.currency)}</small>}</td>
+                    <td>{c?.perNight != null ? money(c.perNight, c.currency) : '–'}</td>
+                    {group && <><td>{c ? money(c.perPerson, c.currency) : '–'}</td><td>{c?.perPersonNight != null ? money(c.perPersonNight, c.currency) : '–'}</td></>}
+                    <td><button className={on ? 'main-button' : 'plain-button'} aria-pressed={on} aria-label={on ? `Unpick ${i.title}` : `Pick ${i.title}`} onClick={() => void act('pickStay', stop.id, on ? null : i.id)}>{on ? 'Picked' : 'Pick'}</button></td>
                   </tr>
                 )
               })}
@@ -271,7 +286,7 @@ function StopCard({ trip, stop, stops, options }: { trip: Trip; stop: Stop; stop
       <div className="row">
         <button className="plain-button" onClick={() => editStay(trip, null, stop)}>Add a stay you found</button>
         {picked
-          ? <><span className="push">Have you booked {picked.title}?</span><button className="plank-button" onClick={() => void book(picked)}>Confirm as booked</button></>
+          ? <><span className="push">Have you booked {picked.title}?</span><button className="main-button" onClick={() => void book(picked)}>Confirm as booked</button></>
           : options.length > 0 && <span className="soft">Nothing picked for {name} yet. Pick one when you like it best.</span>}
       </div>
     </section>

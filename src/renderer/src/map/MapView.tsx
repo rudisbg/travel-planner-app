@@ -1,0 +1,162 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import type { AddLayerObject, GeoJSONSource, Map as Drawn, PositionAnchor } from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import type { DistanceUnit, Point } from '../../../shared/spots'
+import type * as Engine from './engine'
+
+type Corners = [[number, number], [number, number]]
+const Current = createContext<{ map: Drawn; engine: typeof Engine } | null>(null)
+const useDrawn = (): { map: Drawn; engine: typeof Engine } => useContext(Current)!
+export const useMap = (): Drawn => useDrawn().map
+
+/** Where each map was last looked at, so it is still there after a visit to another tab. */
+const lastView = new Map<string, { center: [number, number]; zoom: number }>()
+
+/**
+ * A map of the world. What goes on it are its children: Mark, Lines and anything that uses useMap. Without "remember" it
+ * is a picture that always shows everything between the corners.
+ */
+export function MapView({ label, corners, padding, remember, unit, className = '', onClick, children, over }: {
+  label: string; corners: Corners | null; padding: number | { top: number; bottom: number; left: number; right: number }; remember?: string; unit: DistanceUnit
+  className?: string; onClick?: (at: Point) => void; children?: ReactNode
+  /** Buttons and boxes that lie on the map without moving with it. */
+  over?: ReactNode
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const [drawn, setDrawn] = useState<{ map: Drawn; engine: typeof Engine } | null>(null)
+  const [state, setState] = useState<'fine' | 'offline' | 'impossible'>('fine')
+  const [attempt, setAttempt] = useState(0)
+  const click = useRef(onClick)
+  click.current = onClick
+  const moving = remember !== undefined
+  const shown = JSON.stringify(corners)
+
+  useEffect(() => {
+    let map: Drawn | undefined
+    let gone = false
+    void import('./engine').then((engine) => {
+      if (gone) return
+      const old = remember === undefined ? undefined : lastView.get(remember)
+      try {
+        map = engine.draw(box.current!, {
+          interactive: moving, ...(old ?? (corners ? { bounds: corners, fitBoundsOptions: { padding, maxZoom: 11 } } : { center: [12, 47], zoom: 3 }))
+        })
+      } catch {
+        setState('impossible')
+        return
+      }
+      const drawing = map
+      drawing.on('style.load', () => { if (!gone) setDrawn({ map: drawing, engine }) })
+      drawing.on('click', (e) => {
+        // A click on a mark is meant for the mark.
+        if (!(e.originalEvent.target as Element).closest('.mark')) click.current?.({ lat: e.lngLat.lat, lon: e.lngLat.wrap().lng })
+      })
+      drawing.on('moveend', () => {
+        const { lng, lat } = drawing.getCenter()
+        if (remember !== undefined) lastView.set(remember, { center: [lng, lat], zoom: drawing.getZoom() })
+      })
+      drawing.on('error', (e) => {
+        if (!('sourceId' in e)) console.error('The map has a problem.', e.error)
+        // Height lines are a nice extra. Without the map itself there is nothing to see.
+        else if (e.sourceId === 'map') setState('offline')
+      })
+      drawing.on('sourcedata', (e) => { if (e.sourceId === 'map' && e.tile) setState('fine') })
+    }).catch(() => setState('impossible'))
+    return () => {
+      gone = true
+      setDrawn(null)
+      map?.remove()
+    }
+    // The map is drawn once. Later changes go through the effects below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt])
+
+  const first = useRef(shown)
+  useEffect(() => {
+    // A map that the person moves only jumps when it gets its first places.
+    if (!drawn || !corners || first.current === shown || (moving && first.current !== 'null')) return
+    first.current = shown
+    drawn.map.fitBounds(corners, { padding, maxZoom: 11, animate: false })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawn, shown])
+
+  useEffect(() => {
+    if (!drawn || !moving) return
+    const scale = new drawn.engine.ScaleControl({ unit: unit === 'km' ? 'metric' : 'imperial', maxWidth: 110 })
+    drawn.map.addControl(scale, 'bottom-right')
+    // Removing the whole map has already taken the scale with it.
+    return () => { if (drawn.map.hasControl(scale)) drawn.map.removeControl(scale) }
+  }, [drawn, moving, unit])
+
+  useEffect(() => {
+    if (state !== 'offline') return
+    const again = (): void => { setState('fine'); setAttempt((n) => n + 1) }
+    window.addEventListener('online', again)
+    return () => window.removeEventListener('online', again)
+  }, [state])
+
+  return (
+    <div className={'map-box ' + className} role="group" aria-label={label}>
+      <div className="map-canvas" ref={box} />
+      {drawn && <Current value={drawn}>{children}{moving && <Zoom />}</Current>}
+      {over}
+      {state === 'impossible' && <p className="map-note">This computer can’t draw the map. Your places are still in the list.</p>}
+      {state === 'offline' && <p className="map-note">The map needs the internet. {moving && <>Your places are still here. <button className="link-button" onClick={() => { setState('fine'); setAttempt((n) => n + 1) }}>Try again</button></>}</p>}
+    </div>
+  )
+}
+
+function Zoom() {
+  const map = useMap()
+  return (
+    <div className="zoom">
+      <button className="plain-button" aria-label="Closer" onClick={() => map.zoomIn()}>+</button>
+      <button className="plain-button" aria-label="Further away" onClick={() => map.zoomOut()}>−</button>
+    </div>
+  )
+}
+
+/** Keeps its children at one point of the map. */
+export function Mark({ at, anchor = 'center', front = false, children }: { at: Point; anchor?: PositionAnchor; front?: boolean; children: ReactNode }) {
+  const { map, engine } = useDrawn()
+  const [element] = useState(() => {
+    const made = document.createElement('div')
+    made.className = 'mark'
+    return made
+  })
+  useLayoutEffect(() => {
+    const marker = new engine.Marker({ element, anchor }).setLngLat([at.lon, at.lat]).addTo(map)
+    return () => { marker.remove() }
+  }, [map, engine, element, anchor, at.lon, at.lat])
+  useLayoutEffect(() => { element.style.zIndex = front ? '3' : '' }, [element, front])
+  return createPortal(children, element)
+}
+
+export interface Line { points: [lon: number, lat: number][]; dashed?: boolean }
+
+/** Draws lines on the map, under the marks. Dashed ones are drawn with gaps. */
+export function Lines({ id, lines, color, width }: { id: string; lines: Line[]; color: string; width: number }) {
+  const map = useMap()
+  const data = JSON.stringify({
+    type: 'FeatureCollection',
+    features: lines.map((l) => ({ type: 'Feature', properties: { dashed: Boolean(l.dashed) }, geometry: { type: 'LineString', coordinates: l.points } }))
+  })
+  useEffect(() => {
+    const layer = (dashed: boolean): AddLayerObject => ({
+      id: id + (dashed ? '-dashed' : ''), type: 'line', source: id, filter: ['==', ['get', 'dashed'], dashed], layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': color, 'line-width': width, ...(dashed ? { 'line-dasharray': [1.6, 2.4] } : {}) }
+    })
+    map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
+    map.addLayer(layer(false))
+    map.addLayer(layer(true))
+    return () => {
+      // Nothing is left to clean up when the whole map is gone.
+      if (!map.style?.getSource(id)) return
+      for (const l of [id, id + '-dashed']) if (map.getLayer(l)) map.removeLayer(l)
+      map.removeSource(id)
+    }
+  }, [map, id, color, width])
+  useEffect(() => { map.getSource<GeoJSONSource>(id)?.setData(JSON.parse(data)) }, [map, id, data, color, width])
+  return null
+}

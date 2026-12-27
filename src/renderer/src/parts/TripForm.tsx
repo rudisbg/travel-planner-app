@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { today, addDays } from '../../../shared/dates'
-import type { Trip, TripFields } from '../../../shared/types'
+import type { Trip, TripFields, ZoneGuess } from '../../../shared/types'
 import { TRIP_CHECKS, pick, tripProblems } from '../../../shared/validate'
 import { PRESET_COVERS, coverUrl, useApp } from '../app-context'
 import { DateField, Dialog, Field, ZoneSelect, toNumber } from './controls'
@@ -14,6 +14,17 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
   const [people, setPeople] = useState(String(form.people))
   const [error, setError] = useState('')
   const [asking, setAsking] = useState(false)
+  const [guess, setGuess] = useState<ZoneGuess | null>(null)
+  // The zone follows the name of a new trip until the person picks one.
+  const [own, setOwn] = useState(trip !== null)
+  const { name, destinations } = form
+  useEffect(() => {
+    if (trip && name === trip.name && destinations === trip.destinations) { setGuess(null); return }
+    let old = false
+    const timer = setTimeout(() => void window.planner.call('guessZone', name, destinations).then((r) => { if (!old && r.ok) setGuess(r.value) }), 400)
+    return () => { old = true; clearTimeout(timer) }
+  }, [trip, name, destinations])
+  const zone = !own && guess ? guess.zone : form.timeZone
   const file = useRef<HTMLInputElement>(null)
   const set = (changes: Partial<TripFields>): void => { setForm((f) => ({ ...f, ...changes })); setError('') }
   const cover = trip && data.trips.find((t) => t.id === trip.id)?.cover
@@ -21,7 +32,7 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
   const save = async (): Promise<void> => {
     if (!form.name.trim()) return setError('Give the trip a name first.')
     if (!form.startDate || !form.endDate) return setError('Choose the first and last day. You can change them later.')
-    const full = { ...form, people: toNumber(people) ?? 1 }
+    const full = { ...form, timeZone: zone, people: toNumber(people) ?? 1 }
     const wrong = tripProblems(full)
     if (wrong.length) return setError(plain(wrong[0]!) + '.')
     const done = trip ? await act('changeTrip', trip.id, full) : await act('addTrip', full)
@@ -49,10 +60,10 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
   return (
     <Dialog title={trip ? 'Trip settings' : 'Start a new trip'} onClose={onClose} onSubmit={() => void save()} footer={asking && trip ? <>
       <p style={{ flex: '1 1 260px', fontWeight: 700 }}>Remove {trip.name} and everything in it?</p>
-      <button type="button" className="plank-button" onClick={() => void remove()}>Remove the trip</button>
+      <button type="button" className="main-button" onClick={() => void remove()}>Remove the trip</button>
       <button type="button" className="plain-button" onClick={() => setAsking(false)}>Keep it</button>
     </> : <>
-      <button className="plank-button">{trip ? 'Save' : 'Start planning'}</button>
+      <button className="main-button">{trip ? 'Save' : 'Start planning'}</button>
       <button type="button" className="plain-button" onClick={onClose}>Cancel</button>
       {trip && <button type="button" className="link-button push" onClick={() => setAsking(true)}>Remove this trip</button>}
       {error && <p className="warn" role="alert" style={{ flexBasis: '100%' }}>{error}</p>}
@@ -64,7 +75,15 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
       )}</Field>
       <Field label="Last day">{(id) => <DateField id={id} min={form.startDate || undefined} value={form.endDate} onChange={(day) => set({ endDate: day ?? '' })} />}</Field>
       <Field label="People going" hint="Stays are split by this number. Everything else you add is per person.">{(id) => <input id={id} inputMode="numeric" value={people} onChange={(e) => { setPeople(e.target.value); setError('') }} />}</Field>
-      <Field label="Time zone there" hint="Keeps times right in Google Calendar.">{(id) => <ZoneSelect id={id} value={form.timeZone} onChange={(timeZone) => set({ timeZone })} />}</Field>
+      <div className="field">
+        <label htmlFor="trip-zone">Time zone there</label>
+        <ZoneSelect id="trip-zone" value={zone} onChange={(timeZone) => { setOwn(true); set({ timeZone }) }} />
+        <p className="hint" role="status">
+          {!guess ? 'Keeps times right in Google Calendar.'
+            : guess.zone === zone ? `${own ? 'Fits' : 'Picked from'} ${guess.from}.${guess.several ? ' That country has several time zones, so add a city under Places to be sure.' : ''}`
+              : <button type="button" className="link-button" onClick={() => { setOwn(false); set({ timeZone: guess.zone }) }}>Use {guess.zone.replaceAll('_', ' ')}, for {guess.from}</button>}
+        </p>
+      </div>
       <Field label="Places" size="all">{(id) => <input id={id} value={form.destinations} placeholder="Bergen, Flåm, Oslo" onChange={(e) => set({ destinations: e.target.value })} />}</Field>
       <Field label="Notes" size="all">{(id) => <textarea id={id} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />}</Field>
       {trip && <div className="field all">

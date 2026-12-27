@@ -31,7 +31,9 @@ If no result appears, the app is closed. The person needs to open it.
       "place": "Riga", "endPlace": "Porto", "price": 120 },
     { "type": "item", "trip": "Weekend in Porto", "kind": "stay", "title": "Apartment by the river", "place": "Porto",
       "startDate": "2027-10-08", "endDate": "2027-10-11", "price": 420, "basis": "total", "rating": "8.9 / 10", "link": "https://example.com/apartment" },
-    { "type": "item", "trip": "Weekend in Porto", "kind": "food", "title": "Try the fish market", "info": "An idea without a day yet." }
+    { "type": "item", "trip": "Weekend in Porto", "kind": "food", "title": "Try the fish market", "info": "An idea without a day yet." },
+    { "type": "spot", "trip": "Weekend in Porto", "name": "Garden viewpoint", "category": "nature", "kind": "Viewpoint",
+      "lat": 41.1469, "lon": -8.6236, "note": "Best at sunset." }
   ],
   "change": [
     { "id": "the id from the trip file", "set": { "startTime": "10:30" } }
@@ -52,8 +54,10 @@ the person can undo them. Changes and removals wait until the person approves th
   calendar once it is booked.
 - To compare ways to split the nights, use plans. `"plan": "A"` is the first one. The next free letter starts a new
   plan, so 5 nights in one place can be plan A, and 3 nights and 2 nights can be plan B.
+- An empty new plan starts with every night free, also when a stay is already booked in another plan.
 - Only a stay is priced for the group: say with `basis` what the price covers. **Every other price is for one
   person.** If you found a price for the whole group, divide it first.
+- Give each price in the currency you found it in, and say which one in `currency`. The app converts it.
 
 ## Trip fields
 
@@ -62,7 +66,7 @@ the person can undo them. Changes and removals wait until the person approves th
 | `name`, `startDate`, `endDate` | Needed. Dates are `YYYY-MM-DD`. |
 | `people` | How many people are going. Stays are split by this number. |
 | `destinations` | Places, as text. |
-| `timeZone` | Such as `Europe/Vienna`. |
+| `timeZone` | Such as `Europe/Vienna`. The app works it out from the name and the places when you leave it out. |
 | `notes` | Free text. |
 
 ## Item fields
@@ -76,7 +80,8 @@ the person can undo them. Changes and removals wait until the person approves th
 | `startDate`, `startTime`, `endDate`, `endTime` | `YYYY-MM-DD` and 24-hour `HH:MM`. They must fall inside the trip. Leave them out for an idea without a day. A stay's `endDate` is the day of leaving. |
 | `startZone`, `endZone` | Only when they differ from the trip's time zone, such as a flight's departure. |
 | `place`, `endPlace` | Where it is, or where it goes from and to. |
-| `price` | A number, in euros. For one person, except for a stay. Convert other currencies and say so in `info`. |
+| `price` | A number. For one person, except for a stay. |
+| `currency` | The currency of `price` and `deposit`, such as `JPY`. Euros when left out. |
 | `basis` | Stays only. What `price` covers: `total` (the whole stay for everyone), `person` (the whole stay for one person) or `night` (one night for everyone). Give the price as you found it. The app works out the rest. |
 | `people` | Stays only, and only when fewer or more people share it than are on the trip. |
 | `plan` | Stays that are not booked only. The letter of the plan it belongs to. Plan A when left out. |
@@ -87,4 +92,15 @@ the person can undo them. Changes and removals wait until the person approves th
 | `link` | A web address starting with `https://`. |
 | `reference` | A booking reference. |
 
-Don't guess prices, times or links. Leave a field out when you don't know it.
+## Spot fields
+
+Spots are places on the trip's map: things to see, eat or do. Use an item instead when it has a day.
+
+| Field | Meaning |
+| --- | --- |
+| `trip`, `name` | Needed. |
+| `category`, `kind` | Needed, and one of these pairs. `nature`: `Viewpoint`, `Hike`, `Waterfall`, `Zoo`, `Other`. `food`: `Restaurant`, `Café`, `Street food`, `Other`. `drinks`: `Bar`, `Pub`, `Wine`, `Coffee or tea`, `Other`. `cultural`: `Museum`, `Theatre`, `Architecture or ruins`, `Other`. `swimming`: `Lake`, `Beach`, `River`, `Other`. `shop`: `Market`, `Groceries`, `Clothes`, `Souvenirs`, `Other`. |
+| `lat`, `lon` | Needed, in degrees, such as `41.1469` and `-8.6236`. Look them up, because a wrong place on the map is worse than none. |
+| `note`, `link` | Free text, and a web address starting with `https://`. |
+
+Don't guess prices, times, links or where a place is. Leave a field out when you don't know it.

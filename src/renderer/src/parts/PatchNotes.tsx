@@ -25,7 +25,7 @@ export function NotesList({ notes }: { notes: Notes }) {
 /** Shown once after an update, with everything since the version the person had. */
 export function PatchNotes({ news, onClose }: { news: Notes[]; onClose: () => void }) {
   return (
-    <Dialog title={`What's new in ${news[0]!.version}`} onClose={onClose} onSubmit={onClose} footer={<button className="plank-button" autoFocus>Got it</button>}>
+    <Dialog title={`What's new in ${news[0]!.version}`} onClose={onClose} onSubmit={onClose} footer={<button className="main-button" autoFocus>Got it</button>}>
       <div className="field all">
         {news.map((n, i) => <div key={n.version}>{i > 0 && <h3>{n.version}</h3>}<NotesList notes={n} /></div>)}
       </div>

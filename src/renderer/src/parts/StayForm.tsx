@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { addDays, rangeLabel } from '../../../shared/dates'
+import type { Point } from '../../../shared/spots'
 import { nightsIn } from '../../../shared/stays'
 import { PAYMENTS, PAYMENT_LABEL, type Basis, type Item, type ItemFields, type Lodging, type Payment, type Stop, type Trip } from '../../../shared/types'
-import { BLANK_ITEM, ITEM_CHECKS, itemProblems, pick, settle } from '../../../shared/validate'
+import { ITEM_CHECKS, blankItem, itemProblems, pick, settle } from '../../../shared/validate'
 import { useApp, useExchange } from '../app-context'
 import { costLines } from './cost-text'
 import { CurrencySelect, DateField, Dialog, Field, toNumber } from './controls'
 import { plain } from './ItemForm'
+import { PlaceField } from './PlaceField'
 
 const BASIS_LABEL: [Basis, string][] = [['total', 'in total'], ['night', 'per night'], ['person', 'per person']]
 export const RATING_LABEL: Record<Lodging, string> = { room: 'Rating', camp: 'Where the car goes', hut: 'Getting there' }
@@ -14,15 +16,18 @@ const RATING_HINT: Record<Lodging, string> = { room: '8.9 / 10', camp: 'On the p
 
 /** Adds or edits a stay. With a stop it is an option to compare, and without one it is already booked. */
 export function StayForm({ trip, stay, stop, onClose }: { trip: Trip; stay: Item | null; stop: Stop | null; onClose: () => void }) {
-  const { act, say, removeItem } = useApp()
+  const { act, say, removeItem, data } = useApp()
   const ex = useExchange()
   const option = stop !== null && !stay?.booked
   const first: ItemFields = stay ? (pick(stay, ITEM_CHECKS) as unknown as ItemFields)
-    : { ...BLANK_ITEM, kind: 'stay', currency: ex.currency, booked: !stop, startDate: stop?.startDate ?? null, endDate: stop?.endDate ?? null, place: stop?.place ?? '' }
+    : { ...blankItem('stay'), currency: ex.currency, booked: !stop, startDate: stop?.startDate ?? null, endDate: stop?.endDate ?? null, place: stop?.place ?? '' }
   const [form, setForm] = useState(first)
   const text = (v: number | null): string => (v === null ? '' : String(v))
   const [typed, setTyped] = useState({ price: text(first.price), people: text(first.people), deposit: text(first.deposit) })
   const [error, setError] = useState('')
+  /** Where a suggested town is. */
+  const [at, setAt] = useState<Point | null>(null)
+  const near = data.places.find((p) => p.tripId === trip.id) ?? null
   const lodging = stop?.lodging ?? 'room'
 
   const set = (changes: Partial<ItemFields>): void => { setForm((f) => ({ ...f, ...changes })); setError('') }
@@ -39,6 +44,7 @@ export function StayForm({ trip, stay, stop, onClose }: { trip: Trip; stay: Item
     if (full.booked && !full.startDate) return setError('Add the day you arrive and the day you leave.')
     const wrong = itemProblems(full)
     if (wrong.length) return setError(plain(wrong[0]!) + '.')
+    if (at) await act('setPlace', trip.id, full.place, { lat: at.lat, lon: at.lon })
     const done = stay ? await act('changeItem', stay.id, full) : stop ? await act('addOption', stop.id, full) : await act('addItem', trip.id, full)
     if (!done) return
     say({ text: stay ? `${full.title} saved.` : option ? `${full.title} added to compare.` : `${full.title} is booked and in the calendar.` })
@@ -55,7 +61,9 @@ export function StayForm({ trip, stay, stop, onClose }: { trip: Trip; stay: Item
       <Field label="Name">{(id) => <input id={id} autoFocus value={form.title} placeholder="Guesthouse by the lake" onChange={(e) => set({ title: e.target.value })} />}</Field>
       <Field label="Link">{(id) => <input id={id} type="url" placeholder="https://" value={form.link} onChange={(e) => set({ link: e.target.value.trim() })} />}</Field>
       {option ? <p className="field all soft">{stop.place && `${stop.place}, `}{rangeLabel(stop.startDate, stop.endDate)}, {nightsIn(stop) === 1 ? '1 night' : `${nightsIn(stop)} nights`}</p> : <>
-        <Field label="Town or area">{(id) => <input id={id} value={form.place} onChange={(e) => set({ place: e.target.value })} />}</Field>
+        <Field label="Town or area">{(id) => (
+          <PlaceField id={id} value={form.place} near={near} onChange={(place) => { set({ place }); setAt(null) }} onPick={(place, found) => { set({ place }); setAt(found) }} />
+        )}</Field>
         <Field label="Arrive" size="one">{(id) => (
           <DateField id={id} min={trip.startDate} max={trip.endDate} value={form.startDate}
             onChange={(day) => set({ startDate: day, endDate: !day ? null : !form.endDate || form.endDate <= day ? addDays(day, 1) : form.endDate })} />

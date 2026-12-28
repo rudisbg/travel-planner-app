@@ -141,6 +141,13 @@ const KINDS: [key: string, value: RegExp, type: SpotType, kind: string][] = [
   ['shop', /^(clothes|shoes|boutique)$/, 'shop', 'Clothes'], ['shop', /^(gift|souvenir)$/, 'shop', 'Souvenirs'], ['shop', /./, 'shop', 'Other']
 ]
 
+/** Places where people live, or that they stay in, by what the map calls them. The first ones win when a name is found more than once. */
+const TOWNS: Record<string, string> = {
+  city: 'city', town: 'town', village: 'village', borough: 'part of a city', suburb: 'part of a city', quarter: 'part of a city', neighbourhood: 'part of a city',
+  hamlet: 'village', municipality: 'municipality', island: 'island', islet: 'island', archipelago: 'islands', region: 'region', county: 'region', state: 'region', province: 'region', country: 'country'
+}
+const TOWN_ORDER = [...new Set(Object.values(TOWNS))]
+
 interface PhotonAnswer {
   features?: { geometry: { coordinates: [number, number] }; properties: Partial<Record<'name' | 'street' | 'housenumber' | 'city' | 'county' | 'state' | 'country' | 'osm_key' | 'osm_value', string>> }[]
 }
@@ -151,11 +158,11 @@ export class Geo {
   constructor(private fetch: Fetch) {}
 
   /** Looks a place up on the internet. Places close to "near" come first. */
-  async search(query: string, near: Point | null = null): Promise<FoundPlace[]> {
+  async search(query: string, near: Point | null = null, only: 'towns' | null = null): Promise<FoundPlace[]> {
     const q = query.trim().slice(0, 200)
     if (q.length < 2) return []
     const at = near ? `&lat=${near.lat.toFixed(1)}&lon=${near.lon.toFixed(1)}` : ''
-    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=en&limit=8${at}`
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=en&limit=${only ? 12 : 8}${at}${only ? '&osm_tag=place' : ''}`
     const kept = this.answers.get(url)
     if (kept) return kept
     let answer: PhotonAnswer
@@ -170,13 +177,28 @@ export class Geo {
       const [lon, lat] = geometry.coordinates
       const name = p.name ?? [p.street, p.housenumber].filter(Boolean).join(' ')
       if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) return []
+      const town = p.osm_key === 'place' ? TOWNS[p.osm_value ?? ''] ?? null : null
+      // A farm or a square is tagged as a place too.
+      if (only && !town) return []
       const kind = KINDS.find(([key, value]) => key === p.osm_key && value.test(p.osm_value ?? ''))
       const detail = [...new Set([p.city, p.state, p.country])].filter((x) => x && x !== name).join(', ')
-      return [{ name, detail, lat, lon, type: kind?.[2] ?? null, kind: kind?.[3] ?? null }]
+      return [{ name, detail, lat, lon, type: kind?.[2] ?? null, kind: kind?.[3] ?? null, town }]
     })
     if (this.answers.size > 200) this.answers.clear()
     this.answers.set(url, found)
     return found
+  }
+
+  /** Suggestions for where to stay while somebody is typing: towns first, and anything else only when there are few. */
+  async suggestTowns(query: string, near: Point | null = null): Promise<FoundPlace[]> {
+    // The middle of a municipality is often in the mountains, far from the town it is named after.
+    const towns = (await this.search(query, near, 'towns')).filter((f, _, all) => f.town !== 'municipality' || !all.some((o) => o !== f && o.town !== 'municipality' && simple(o.name) === simple(f.name) && metersBetween(o, f) < 30_000))
+    const more = towns.length < 3 ? (await this.search(query, near)).filter((f) => !towns.some((t) => simple(t.name) === simple(f.name) && metersBetween(t, f) < 20_000)) : []
+    const seen = new Set<string>()
+    return [...towns, ...more].filter((f) => {
+      const line = [f.name, f.town, f.detail].join()
+      return !seen.has(line) && seen.add(line)
+    }).slice(0, 6)
   }
 
   /** Like knownZone, and looks up a smaller place on the internet when the app does not know it. */
@@ -192,8 +214,8 @@ export class Geo {
   }
 
   /**
-   * Finds a place that a trip goes through. Many places share a name, so one in the trip's time zone wins, then one
-   * close to the rest of the trip. Null when nothing has that name: a wrong dot on the map is worse than none.
+   * Finds a place that a trip goes through. Towns and villages win from anything else with that name, such as a mountain or
+   * the middle of a municipality. Many places share a name, so one in the trip's time zone wins, then one close to the rest of the trip. Null when nothing has that name: a wrong dot on the map is worse than none.
    * Without "online" only the cities that the app knows are tried.
    */
   async locate(name: string, zone: string, others: Point[], online = true): Promise<Point | null> {
@@ -203,7 +225,10 @@ export class Geo {
     const there = cities.find((c) => zoneOf(c) === zone)
     if (there) return { lat: there.lat, lon: there.lon }
     const near = others[0] ?? null
-    const found: Point[] = [...(online ? await this.search(name, near) : []).filter((f) => simple(f.name) === words), ...cities]
+    const called = (list: FoundPlace[]): FoundPlace[] => list.filter((f) => simple(f.name) === words)
+    const size = (f: FoundPlace): number => (f.town ? TOWN_ORDER.indexOf(f.town) : TOWN_ORDER.length)
+    const towns = online ? called(await this.search(name, near, 'towns')).sort((a, b) => size(a) - size(b)) : []
+    const found: Point[] = [...(online && !towns.length ? called(await this.search(name, near)) : towns), ...cities]
     const away = (p: Point): number => Math.min(...others.map((o) => metersBetween(o, p)))
     const best = found.find((f) => zoneOf(f) === zone) ?? (others.length ? found.sort((a, b) => away(a) - away(b))[0] : found[0])
     return best ? { lat: best.lat, lon: best.lon } : null

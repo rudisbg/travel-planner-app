@@ -50,7 +50,7 @@ describe('the route', () => {
   const list = stretches({ ...trip, destinations: 'Bled, Piran' }, items, undefined)
   const places = [{ tripId: 't1', name: 'piran', ...PIRAN }, { tripId: 't1', name: 'Bled', ...BLED }]
   it('goes through the places in order and knows what is settled', () => {
-    expect(routeOf(list, places)).toMatchObject([{ name: 'Bled', booked: true, reached: false }, { name: 'Piran', booked: false, reached: true }])
+    expect(routeOf(list, places)).toMatchObject([{ name: 'Bled', booked: true }, { name: 'Piran', booked: false }])
     expect(routeOf(list, places.slice(1)).map((s) => s.name)).toEqual(['Bled'])
     expect(nearest(routeOf(list, places), spot({}))!.name).toBe('Bled')
   })
@@ -103,7 +103,18 @@ describe('finding places', () => {
   })
   it('says what kind of place it found', async () => {
     const [found] = await new Geo(answer(['Slap Savica', 13.79, 46.29, { osm_key: 'waterway', osm_value: 'waterfall', state: 'Upper Carniola' }])).search('Savica')
-    expect(found).toEqual({ name: 'Slap Savica', detail: 'Upper Carniola, Slovenia', lat: 46.29, lon: 13.79, type: 'nature', kind: 'Waterfall' })
+    expect(found).toEqual({ name: 'Slap Savica', detail: 'Upper Carniola, Slovenia', lat: 46.29, lon: 13.79, type: 'nature', kind: 'Waterfall', town: null })
+  })
+  const place = (value: string): object => ({ osm_key: 'place', osm_value: value })
+  it('puts a trip in the town and not on the mountain of the same name', async () => {
+    const fetch = vi.fn(async (url: string) => (await answer(...(url.includes('osm_tag=place')
+      ? [['Kranjska Gora', 13.79, 46.42, place('municipality')], ['Kranjska Gora', 13.786, 46.485, place('town')]] as [string, number, number, object][]
+      : [['Kranjska Gora', 13.7, 46.4, { osm_key: 'natural', osm_value: 'peak' }]] as [string, number, number, object][]))()))
+    expect(await new Geo(fetch).locate('kranjska gora', 'Europe/Ljubljana', [])).toEqual({ lat: 46.485, lon: 13.786 })
+  })
+  it('suggests towns while typing, each of them once', async () => {
+    const found = await new Geo(answer(['Bled', 14.114, 46.369, place('town')], ['Bled', 14.115, 46.369, place('town')], ['Farm', 1, 1, place('farm')], ['Bledlow', -0.8, 51.7, place('village')], ['Bled', 14.05, 46.35, place('municipality')])).suggestTowns('Bled')
+    expect(found.map((f) => [f.name, f.town, f.detail])).toEqual([['Bled', 'town', 'Slovenia'], ['Bledlow', 'village', 'Slovenia']])
   })
   it('explains when the search can not be reached', async () => {
     await expect(new Geo(async () => { throw new Error('offline') }).search('Bled')).rejects.toThrow('Check the internet connection')

@@ -7,6 +7,8 @@ import { AiFolder } from '../../src/main/aifolder'
 import { backUp, restoreBackup } from '../../src/main/backup'
 import { MIGRATIONS, Store } from '../../src/main/store'
 import { toCalendarFile } from '../../src/shared/ics'
+import { blankMemory, NO_MEMORIES } from '../../src/shared/memories'
+import type { Leg } from '../../src/shared/transport'
 import { coverage, optionsOf } from '../../src/shared/stays'
 import type { ItemFields, TripFields } from '../../src/shared/types'
 
@@ -240,6 +242,60 @@ describe('calendar file', () => {
   })
 })
 
+describe('transport and memories', () => {
+  const leg: Leg = {
+    id: 'l1', from: 'Bled', to: 'Piran', day: '2027-06-14', way: 'train', name: '', needs: true, startTime: '10:05', endTime: '13:20', later: 0, price: 12, currency: 'EUR', basis: 'person',
+    company: '', link: '', note: '', rentalId: null, itemId: null
+  }
+  it('puts a part of the way in the calendar only while it is booked, and brings its entry back', () => {
+    const trip = store.addTrip(TRIP)
+    store.saveTransport(trip.id, { legs: [leg], rentals: [], tickets: [] })
+    expect(store.items()).toEqual([])
+    const id = store.bookTransport(trip.id, 'l1', { kind: 'train', title: 'Train to Piran', startDate: '2027-06-14', price: 12 })
+    expect(store.items()).toMatchObject([{ id, kind: 'train', booked: true }])
+    // A new time that was put in the calendar stays.
+    store.changeItem(id, { startTime: '11:05', reference: 'ABC' })
+    store.unbookTransport(trip.id, 'l1')
+    expect(store.items()).toEqual([])
+    expect(store.transport(trip.id).legs).toMatchObject([{ startTime: '11:05', itemId: id }])
+    expect(store.bookTransport(trip.id, 'l1', {})).toBe(id)
+    expect(store.items()).toMatchObject([{ id, reference: 'ABC', booked: true }])
+    expect(() => store.bookTransport(trip.id, 'other', {})).toThrow('no longer in the trip')
+  })
+  it('refuses transport and memories that make no sense', () => {
+    const trip = store.addTrip(TRIP)
+    expect(() => store.saveTransport(trip.id, { legs: [{ ...leg, way: 'rocket' as Leg['way'] }], rentals: [], tickets: [] })).toThrow()
+    expect(() => store.saveMemories(trip.id, { ...NO_MEMORIES, places: [{ ...blankMemory('Bled'), rating: 9 }] })).toThrow()
+    expect(store.snapshot()).toMatchObject({ transport: {}, memories: {} })
+  })
+  it('keeps the photos that a trip uses, also in a backup, and clears the others', () => {
+    const trip = store.addTrip(TRIP)
+    const photos = join(store.folder, 'photos')
+    const [used, unused] = ['a', 'b'].map((c) => `${c.repeat(8)}-0000-4000-8000-000000000000.jpg`) as [string, string]
+    for (const name of [used, unused]) writeFileSync(join(photos, name), name)
+    store.saveMemories(trip.id, { ...NO_MEMORIES, who: 'Friends', places: [{ ...blankMemory('Bled'), rating: 4, photos: ['file:' + used] }] })
+    store.sweepPhotos()
+    expect(readdirSync(photos)).toEqual([used])
+    const copy = backUp(store, root)
+    expect(readFileSync(join(copy, 'photos', used), 'utf8')).toBe(used)
+  })
+  it('knows which places an older version put on the map', () => {
+    const trip = store.addTrip(TRIP)
+    store.setPlace(trip.id, 'Bled', { lat: 46.4, lon: 14.1 })
+    expect(store.oldPlaces(trip.id)).toEqual([])
+    store.close()
+    const file = join(root, 'data', 'trips.db')
+    const old = new DatabaseSync(file)
+    old.exec('DROP TABLE transport; DROP TABLE memories; DROP TABLE paths; ALTER TABLE places DROP COLUMN source; PRAGMA user_version = 3')
+    old.close()
+    store = new Store(join(root, 'data'))
+    expect(store.oldPlaces(trip.id)).toMatchObject([{ name: 'Bled' }])
+    store.checkedPlace(trip.id, 'Bled')
+    expect(store.oldPlaces(trip.id)).toEqual([])
+    expect(store.places()).toHaveLength(1)
+  })
+})
+
 describe('AI folder', () => {
   let ai: AiFolder
   let tripId: string
@@ -261,7 +317,7 @@ describe('AI folder', () => {
     const example = JSON.parse(guide.match(/```json\n([\s\S]+?)```/)![1]!)
     const { result, report } = send('example.json', { add: example.add })
     expect(report.problems).toEqual([])
-    expect(result).toEqual({ added: 5, waiting: 0, problems: 0 })
+    expect(result).toEqual({ added: 6, waiting: 0, problems: 0 })
     expect(store.items().every((i) => i.source === 'ai')).toBe(true)
     expect(existsSync(join(ai.folder, 'inbox', 'example.json'))).toBe(false)
   })
@@ -313,7 +369,7 @@ describe('AI folder', () => {
 
   it('refuses a group price for anything but a stay', () => {
     const { report } = send('price.json', { add: [{ type: 'item', trip: tripId, kind: 'hike', title: 'Raft', price: 200, basis: 'total' }] })
-    expect(report.problems[0].problem).toContain('Only a stay is priced for the group')
+    expect(report.problems[0].problem).toContain('not priced for the group')
   })
 
   it('undoes a file but keeps what was edited afterwards', async () => {

@@ -15,7 +15,7 @@ let n = 0
 export const item = (over: Partial<Item>): Item => ({
   id: 'i' + ++n, tripId: 't1', kind: 'activity', title: 'Thing', booked: false, startDate: null, startTime: null,
   endDate: null, endTime: null, startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '',
-  link: '', price: null, currency: 'EUR', basis: 'total', people: null, deposit: null, rating: '', payment: '', stopId: null, tickets: [], source: 'you', batchId: null,
+  link: '', price: null, currency: 'EUR', basis: over.kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: '', stopId: null, tickets: [], source: 'you', batchId: null,
   createdAt: '2027-01-01T00:00:00.000Z', updatedAt: '2027-01-01T00:00:00.000Z', ...over
 })
 
@@ -34,6 +34,10 @@ describe('costs', () => {
   it('leaves everything else as it was typed, for one person', () => {
     expect(personCost(item({ kind: 'flight', price: 95 }), 8)).toEqual({ amount: 95, currency: 'EUR' })
     expect(stayCost(item({ kind: 'flight', price: 95 }), 8)).toBeNull()
+  })
+  it('splits a car or a ticket for the group, and nothing else', () => {
+    expect(personCost(item({ kind: 'car', price: 200, basis: 'total' }), 4)!.amount).toBe(50)
+    expect(personCost(item({ kind: 'train', price: 60, basis: 'total' }), 4)!.amount).toBe(15)
   })
   it('adds up what one person pays for what is booked', () => {
     const items = [

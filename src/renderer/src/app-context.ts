@@ -1,15 +1,18 @@
 import { createContext, useContext } from 'react'
 import type { Actions, Bridge } from '../../shared/api'
-import { formatTime } from '../../shared/dates'
+import { formatTime, today } from '../../shared/dates'
 import type { Exchange } from '../../shared/money'
-import type { Item, ItemFields, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
+import type { Item, ItemFields, Photo, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 
 declare global {
   interface Window { planner: Bridge }
 }
 
-export type Tab = 'overview' | 'calendar' | 'stays' | 'map'
-export type Place = { at: 'trips' } | { at: 'settings' } | { at: 'trip'; id: string; tab: Tab; itemId?: string }
+/** The recap and memories are only there for a trip that is over. */
+export type Tab = 'overview' | 'calendar' | 'stays' | 'transport' | 'map' | 'recap' | 'memories'
+/** Where a trip opens: with its recap once it is over. */
+export const firstTab = (trip: Trip): Tab => (trip.endDate < today() ? 'recap' : 'overview')
+export type Place = { at: 'trips' } | { at: 'settings' } | { at: 'trip'; id: string; tab: Tab; itemId?: string; part?: string }
 export interface Toast { text: string; bad?: boolean; undo?: () => void }
 
 export interface AppContext {
@@ -46,3 +49,5 @@ export const PRESET_COVERS: [name: string, label: string][] = [
 ]
 export const coverUrl = (cover: string): string =>
   cover.startsWith('file:') ? `cover://photos/${cover.slice(5)}` : `./covers/${cover.replace('preset:', '')}.jpg`
+/** The address of a favourite photo from the memories of a trip. */
+export const photoUrl = (photo: Photo): string => (photo.startsWith('file:') ? `cover://memories/${photo.slice(5)}` : coverUrl(photo))

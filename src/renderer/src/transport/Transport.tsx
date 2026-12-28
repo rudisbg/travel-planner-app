@@ -1,0 +1,334 @@
+import { useRef, useState, type ReactNode } from 'react'
+import { longDay, shortDay } from '../../../shared/dates'
+import { money } from '../../../shared/money'
+import { cornersOf, distance, sameName } from '../../../shared/spots'
+import {
+  NO_TRANSPORT, blankRental, daysIn, legCost, legItem, needsBooking, openRentals, partTitle, partsOf, pickedOffer, rentalSpan, timingOf, transportCost, wayName, WAYS, WAY_LABEL,
+  type Leg, type Part, type Transport as Plan, type Way
+} from '../../../shared/transport'
+import type { Item, Trip } from '../../../shared/types'
+import { useApp, useExchange, useTime } from '../app-context'
+import { MapView } from '../map/MapView'
+import { Route } from '../map/marks'
+import { howLong, useRoute, type MapWay, type TripRoute } from '../map/use-route'
+import { costLines } from '../parts/cost-text'
+import { CurrencySelect } from '../parts/controls'
+import { Check, NotesField, NumberField, Switch, TextField, TimeField } from '../parts/fields'
+import { Icon, iconOfWay } from '../parts/Icon'
+import { useDraft } from '../parts/use-draft'
+import { CityCard, blankCity } from './CityCard'
+import { DayStrip } from './DayStrip'
+import { readQuick } from './quick'
+import { RentalCard } from './RentalCard'
+
+/** What is open on the right: a part of the way, or the tickets of a city. */
+type Open = { part: string } | { city: string }
+/** What was last open, for each trip, so it is still there after a visit to another tab. */
+const lastOpen = new Map<string, Open>()
+
+const STATE_TEXT: Record<Part['state'], string> = { gap: 'choose how to go', picked: 'not booked yet', booked: 'booked', sorted: 'no booking needed' }
+
+/** Everything the cards need to change how the trip gets around. */
+export interface Editing {
+  trip: Trip
+  plan: Plan
+  parts: Part[]
+  change: (fn: (plan: Plan) => Plan) => void
+  /** The plan with the last changes in it, also the ones made a moment ago. */
+  latest: () => Plan
+}
+
+export function Transport({ trip, start }: { trip: Trip; start?: string }) {
+  const { data, act } = useApp()
+  const ex = useExchange()
+  const found = useRoute(trip)
+  const { list, route } = found
+  const items = data.items.filter((i) => i.tripId === trip.id)
+  const [chosen, setChosen] = useState<Open | undefined>(() => {
+    if (start) lastOpen.set(trip.id, { part: start })
+    return lastOpen.get(trip.id)
+  })
+  const [menu, setMenu] = useState(false)
+  const [large, setLarge] = useState(false)
+
+  const { value: plan, change, latest } = useDraft<Plan>(data.transport[trip.id] ?? NO_TRANSPORT, (next) => act('saveTransport', trip.id, next))
+
+  const parts = partsOf(trip, list, items, plan)
+  const editing: Editing = { trip, plan, parts, change, latest }
+  const show = (open: Open, withMenu = false): void => { lastOpen.set(trip.id, open); setChosen(open); setMenu(withMenu) }
+  const city = chosen && 'city' in chosen ? list.find((s) => sameName(s.name, chosen.city))?.name : undefined
+  const part = city ? undefined : parts.find((p) => chosen && 'part' in chosen && p.key === chosen.part) ?? parts.find((p) => p.state === 'gap') ?? parts.find((p) => p.state === 'picked') ?? parts[0]!
+  const gaps = parts.filter((p) => p.state === 'gap').length
+  const waiting = parts.filter((p) => p.state === 'picked').length
+  const cost = transportCost(trip, list, parts, plan, ex)
+  const showPart = (p: Part): void => show({ part: p.key }, p.state === 'gap')
+
+  return (
+    <div className="stack">
+      <div className="row stays-head">
+        <div>
+          <h2>Getting around</h2>
+          <div>{[gaps ? `${gaps === 1 ? '1 gap' : `${gaps} gaps`} without transport` : 'No gaps', waiting > 0 && `${waiting} not booked yet`].filter(Boolean).join(', ')}</div>
+        </div>
+        <div className="push sum num">
+          <b>{money(cost.total, ex.currency)}</b>
+          <div>
+            {trip.people > 1 && `${money(cost.perPerson, ex.currency)} per person`}
+            {cost.unknown > 0 && `${trip.people > 1 ? ', ' : ''}${cost.unknown === 1 ? '1 price' : `${cost.unknown} prices`} left out without an exchange rate`}
+          </div>
+        </div>
+      </div>
+
+      <div className="around-top">
+        <DayStrip trip={trip} list={list} plan={plan} parts={parts} items={items} open={part?.key} onPart={showPart} />
+        <div className="mini route">
+          {route.length
+            ? <MapView label="Route of the trip" corners={cornersOf(route)} padding={{ top: 40, bottom: 94, left: 64, right: 64 }} unit={data.settings.distance}><Route route={route} ways={found.ways} lit={litKey(part, found)} /></MapView>
+            : <p>The route shows here once its places are on the map.</p>}
+          {route.length > 0 && <button aria-label="Enlarge the map" onClick={() => setLarge(true)}><i><Icon name="grow" size={20} /></i></button>}
+          {route.length > 0 && <MapNote part={part} ways={found.ways} />}
+        </div>
+      </div>
+
+      <div className="around">
+        <nav className="card journey num" aria-label="Journey">
+          {parts.map((p) => {
+            const stretch = list[p.index]
+            const days = stretch && daysIn(list, stretch.name)
+            const tickets = stretch && plan.tickets.find((t) => sameName(t.city, stretch.name))
+            const covered = days?.filter((d) => tickets?.on[d]).length ?? 0
+            return [
+              <PartButton key={p.key} part={p} way={found.ways.find((w) => w.key === p.key)} plan={plan} parts={parts} on={p === part} onOpen={() => showPart(p)} />,
+              stretch && (
+                <button key={'stop ' + p.key} className="stop-line" aria-pressed={city === stretch.name} onClick={() => show({ city: stretch.name })}>
+                  <i /><b>{stretch.name}</b>
+                  <small>{stretch.from === stretch.to ? shortDay(stretch.from) : `${shortDay(stretch.from)} to ${shortDay(stretch.to)}`}</small>
+                  <small className="tickets">{tickets && covered > 0 ? `City tickets: ${covered} of ${days!.length} ${days!.length === 1 ? 'day' : 'days'}` : tickets ? 'City tickets' : 'Add city tickets'}</small>
+                </button>
+              )
+            ]
+          })}
+        </nav>
+        <div className="around-right">
+          {part && <PartCard key={part.key} part={part} editing={editing} menu={menu} onMenu={setMenu} />}
+          {part?.rental && <RentalCard key={part.rental.id} rental={part.rental} editing={editing} />}
+          {city && <CityCard key={city} city={city} days={daysIn(list, city)} tickets={plan.tickets.find((t) => sameName(t.city, city)) ?? blankCity(city, ex.currency)} editing={editing} />}
+        </div>
+      </div>
+      {large && <LargeMap found={found} parts={parts} open={part?.key} onPart={(p) => show({ part: p.key })} onClose={() => setLarge(false)} />}
+    </div>
+  )
+}
+
+/** The part to point out on the map. A part to or from home isn't on it. */
+const litKey = (part: Part | undefined, { ways }: TripRoute): string | null => ways.find((w) => w.key === part?.key)?.key ?? null
+
+function wayFacts(way: MapWay | undefined, unit: 'km' | 'miles', part: Part): string {
+  if (!way?.meters) return ''
+  const by = part.way === null || ['car', 'own'].includes(part.way) ? ' by car' : ''
+  return [distance(way.meters, unit), way.minutes !== null && howLong(way.minutes) + by].filter(Boolean).join(', ')
+}
+
+function MapNote({ part, ways }: { part: Part | undefined; ways: MapWay[] }) {
+  const { distance: unit } = useApp().data.settings
+  const way = ways.find((w) => w.key === part?.key)
+  if (part && way?.meters) return <p className="map-chip num"><small>{partTitle(part)}</small>{wayFacts(way, unit, part)}</p>
+  const all = ways.reduce((sum, w) => sum + (w.meters ?? 0), 0)
+  return all > 0 && ways.every((w) => w.meters) ? <p className="map-chip num"><small>The whole route</small>{distance(all, unit)} in all</p> : null
+}
+
+/** The map in a window of its own, to zoom with the wheel and move with the mouse. */
+function LargeMap({ found, parts, open, onPart, onClose }: { found: TripRoute; parts: Part[]; open: string | undefined; onPart: (part: Part) => void; onClose: () => void }) {
+  const { distance: unit } = useApp().data.settings
+  const { route, ways } = found
+  const [{ first, view }] = useState(() => ({ first: cornersOf(route), view: `route ${Date.now()}` }))
+  return (
+    <dialog className="large-map" aria-label="The route" ref={(box) => { if (box && !box.open) box.showModal() }} onCancel={(e) => { e.preventDefault(); onClose() }}>
+      <div className="row"><h2>The route</h2><button className="plain-button push" onClick={onClose}>Close</button></div>
+      <MapView label="Map of the route" corners={first} padding={{ top: 70, bottom: 70, left: 340, right: 90 }} remember={view} unit={unit} over={
+        <div className="map-parts num">
+          {parts.filter((p) => ways.some((w) => w.key === p.key)).map((p) => (
+            <button key={p.key} aria-pressed={p.key === open} onClick={() => onPart(p)}><b>{partTitle(p)}</b><small>{wayFacts(ways.find((w) => w.key === p.key), unit, p) || wayName(p)}</small></button>
+          ))}
+        </div>
+      }>
+        <Route route={route} ways={ways} lit={ways.some((w) => w.key === open) ? open : null} />
+      </MapView>
+    </dialog>
+  )
+}
+
+/** "Flight there" on the way there and home, and the way itself in between. */
+export const partName = (part: Part): string => {
+  const name = wayName(part)
+  return part.way && part.way !== 'other' && (!part.from || !part.to) ? `${name} ${part.from ? 'home' : 'there'}` : name
+}
+
+function PartButton({ part, way, plan, parts, on, onOpen }: { part: Part; way: MapWay | undefined; plan: Plan; parts: Part[]; on: boolean; onOpen: () => void }) {
+  const time = useTime()
+  const { distance: unit } = useApp().data.settings
+  const { startTime, endTime } = timingOf(part)
+  const span = part.rental && part.state !== 'booked' ? rentalSpan(part.rental, parts) : null
+  const rental = part.rental
+  const facts = [
+    longDay(part.day), way?.meters ? distance(way.meters, unit).replace(' ', '\u00a0') : '',
+    rental && span ? [span.parts[0]!.key === part.key && rental.startTime && `pick up ${time(rental.startTime)}`, span.parts.at(-1)!.key === part.key && rental.endTime && `drop off ${time(rental.endTime)}`].filter(Boolean).join(', ')
+      : startTime ? (endTime ? `${time(startTime)} to ${time(endTime)}` : time(startTime)) : ''
+  ].filter(Boolean).join(', ')
+  const picking = part.state === 'picked' && rental && !pickedOffer(plan.rentals.find((r) => r.id === rental.id) ?? null)
+  return (
+    <button className={'part-line ' + part.state} aria-pressed={on} aria-label={`${partTitle(part)}: ${partName(part)}`} onClick={onOpen}>
+      <Icon name={iconOfWay(part.way)} size={24} />
+      <span><b>{partName(part)}</b><small>{facts}</small><small>{picking ? 'no car picked yet' : STATE_TEXT[part.state]}</small></span>
+    </button>
+  )
+}
+
+const newLeg = (part: Part, way: Way, currency: string): Leg => ({
+  id: part.leg?.id ?? crypto.randomUUID(), from: part.from, to: part.to, day: part.day, way, name: '', needs: needsBooking(way), startTime: null, endTime: null, later: 0,
+  price: null, currency, basis: 'person', company: '', link: '', note: '', rentalId: null, itemId: null
+})
+
+/** Picks how to go for one or more parts. A car joins the rental that is being compared, and none takes the choice back. */
+export function pickWay({ change, trip }: Pick<Editing, 'change' | 'trip'>, parts: Part[], way: Way | null, currency: string, items: Item[], like?: Partial<Leg>): void {
+  change((plan) => {
+    const ids = parts.map((p) => p.leg?.id)
+    const rest = plan.legs.filter((l) => !ids.includes(l.id))
+    if (!way) return { ...plan, legs: rest }
+    if (way !== 'car') return { ...plan, legs: [...rest, ...parts.map((p) => ({ ...newLeg(p, way, currency), ...like }))] }
+    const booked = plan.rentals.find((r) => items.some((i) => i.id === r.itemId && i.booked && i.tripId === trip.id && i.startDate! <= parts[0]!.day && parts[0]!.day <= (i.endDate ?? i.startDate!)))
+    const rental = plan.rentals.find((r) => r.id === like?.rentalId) ?? booked ?? openRentals(plan, items)[0] ?? blankRental(crypto.randomUUID())
+    return {
+      ...plan, legs: [...rest, ...parts.map((p) => ({ ...newLeg(p, way, currency), rentalId: rental.id }))],
+      rentals: plan.rentals.includes(rental) ? plan.rentals : [...plan.rentals, rental]
+    }
+  })
+}
+
+const STATUS: Record<Part['state'], string> = { gap: '', picked: 'Not booked yet.', booked: 'Booked and in the calendar.', sorted: 'No booking needed.' }
+
+function PartCard({ part, editing, menu, onMenu }: { part: Part; editing: Editing; menu: boolean; onMenu: (open: boolean) => void }) {
+  const { data } = useApp()
+  const { currency } = useExchange()
+  const items = data.items
+  const { leg } = part
+  const pick = (parts: Part[], way: Way | null, like?: Partial<Leg>): void => pickWay(editing, parts, way, currency, items, like)
+  // What was added in the calendar is changed there.
+  const fromCalendar = part.items.length > 0 && (!leg || part.state === 'booked')
+  const others = editing.parts.filter((p) => p.key !== part.key && p.state !== 'booked' && (p.leg || !p.items.length))
+  const share = leg && !fromCalendar && leg.way !== 'car' && others.length > 0
+  return (
+    <section className="card part-card" aria-label={partTitle(part)}>
+      <div className="row"><h2>{partTitle(part)}, {longDay(part.day)}</h2><span className="soft push">{part.rental && part.state === 'picked' ? 'Covered by the rental car.' : STATUS[part.state]}</span></div>
+      {!fromCalendar && (
+        <div className="row">
+          <WayPicker part={part} open={menu} onOpen={onMenu} onPick={(way) => { onMenu(false); if (way !== (leg?.way ?? null)) pick([part], way) }} />
+          {(leg?.way === 'car' || leg?.way === 'own') && <Switch label="Whose car" options={[['car', 'Rental'], ['own', 'Our own']]} value={leg.way} onPick={(way) => pick([part], way)} />}
+        </div>
+      )}
+      {share && (
+        <div className="row checks"><b>Use it here too</b>
+          {others.map((p) => <Check key={p.key} on={p.leg?.way === leg.way && p.leg.name === leg.name} onChange={(on) => pick([p], on ? leg.way : null, { needs: leg.needs, name: leg.name })}>{partTitle(p)}</Check>)}
+        </div>
+      )}
+      {fromCalendar ? part.items.map((i) => <InCalendar key={i.id} item={i} part={part} editing={editing} />) : leg && leg.way !== 'car' && <LegForm part={part} leg={leg} editing={editing} />}
+    </section>
+  )
+}
+
+function WayPicker({ part, open, onOpen, onPick }: { part: Part; open: boolean; onOpen: (open: boolean) => void; onPick: (way: Way | null) => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const now = part.leg?.way ?? null
+  const label = (way: Way): string => (way === 'car' || way === 'own' ? 'Car' : WAY_LABEL[way])
+  return (
+    <div className="picker-box" ref={box} onKeyDown={(e) => { if (e.key === 'Escape') onOpen(false) }} onBlur={(e) => { if (e.relatedTarget && !box.current!.contains(e.relatedTarget)) onOpen(false) }}>
+      <button type="button" className={'way-pick' + (now ? '' : ' empty')} aria-expanded={open} onClick={() => onOpen(!open)}>
+        <Icon name={iconOfWay(now)} size={24} />{now ? label(now) : 'Choose how to get there'}<Icon name="chevron" size={20} />
+      </button>
+      {open && (
+        <div className="way-menu" role="group" aria-label="Ways to travel">
+          {WAYS.filter((w) => w !== 'own').map((w) => {
+            const on = now === w || (w === 'car' && now === 'own')
+            return <button key={w} type="button" aria-pressed={on} onClick={() => onPick(on ? now : w)}><Icon name={iconOfWay(w)} size={24} />{label(w)}</button>
+          })}
+          {now && <button type="button" onClick={() => onPick(null)}><Icon name="gap" size={24} />Not decided yet</button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function LegForm({ part, leg, editing: { trip, change, latest } }: { part: Part; leg: Leg; editing: Editing }) {
+  const { act, say } = useApp()
+  const [quick, setQuick] = useState('')
+  const set = (changes: Partial<Leg>): void => change((plan) => ({
+    ...plan, legs: plan.legs.map((l) => {
+      if (l.id !== leg.id) return l
+      const next = { ...l, ...changes }
+      return { ...next, later: next.startTime && next.endTime && next.endTime < next.startTime ? 1 : 0 }
+    })
+  }))
+  const each = legCost(leg, trip.people)
+  const book = async (): Promise<void> => {
+    const now = latest().legs.find((l) => l.id === leg.id)
+    if (now && (await act('bookTransport', trip.id, leg.id, legItem(part, now)))) {
+      say({ text: `${wayName(part)} is booked and in the calendar.`, undo: () => void act('unbookTransport', trip.id, leg.id) })
+    }
+  }
+  const example = needsBooking(leg.way) ? `${WAY_LABEL[leg.way].split(' ')[0]!.toLowerCase()} 10:05 to 11:20 €7` : '10:05 to 11:20'
+  return <>
+    <label><span className="label">Type it in one go</span>
+      <input className="quick-line" value={quick} placeholder={example} onChange={(e) => { setQuick(e.target.value); const read = readQuick(e.target.value); if (Object.keys(read).length) set(read) }} />
+    </label>
+    <div className="auto-form">
+      {leg.way === 'other' && <TextField label="What is it" value={leg.name} placeholder="Cable car" onSave={(name) => set({ name })} />}
+      <TimeField label="Leaves" value={leg.startTime} onSave={(startTime) => set({ startTime })} />
+      <TimeField label={leg.later ? 'Arrives, next day' : 'Arrives'} value={leg.endTime} onSave={(endTime) => set({ endTime })} />
+      <NumberField label="Price" value={leg.price} onSave={(price) => set({ price })} />
+      <label><span className="label">Currency</span><CurrencySelect id="leg-currency" value={leg.currency} onChange={(currency) => set({ currency })} /></label>
+      {trip.people > 1 && <label><span className="label">The price is</span>
+        <select value={leg.basis} onChange={(e) => set({ basis: e.target.value as Leg['basis'] })}><option value="person">per person</option><option value="total">for the group</option></select>
+      </label>}
+      <TextField label="Company or number" value={leg.company} onSave={(company) => set({ company })} />
+      <TextField label="Link" type="url" value={leg.link} placeholder="https://" onSave={(link) => set({ link })} />
+      <NotesField label="Notes" value={leg.note} rows={2} onSave={(note) => set({ note })} />
+    </div>
+    <div className="row">
+      <Check on={leg.needs} onChange={(needs) => set({ needs })}>I need to book this</Check>
+      {leg.link && <button className="link-button" onClick={() => void act('openLink', leg.link)}>Open the page</button>}
+      <span className="soft num push">{each !== null && trip.people > 1 && `${money(each, leg.currency)} per person, ${money(each * trip.people, leg.currency)} for everyone`}</span>
+      {leg.needs && <button className="main-button" onClick={() => void book()}>Confirm as booked</button>}
+    </div>
+  </>
+}
+
+/** Something that the calendar holds, with what to do about it. */
+function InCalendar({ item, part, editing: { trip } }: { item: Item; part: Part; editing: Editing }) {
+  const { act, say, go, editItem } = useApp()
+  const time = useTime()
+  const cost = costLines(item, trip.people, useExchange())
+  const mine = part.leg !== null && (item.id === part.leg.itemId || item.id === part.rental?.itemId)
+  const id = part.rental?.id ?? part.leg?.id
+  const when = [item.startDate && longDay(item.startDate), item.startTime && time(item.startTime)].filter(Boolean).join(', ')
+  const until = [item.endDate && item.endDate !== item.startDate && longDay(item.endDate), item.endTime && time(item.endTime)].filter(Boolean).join(', ')
+  const setBooked = async (booked: boolean): Promise<void> => {
+    if (mine && !booked) {
+      if (await act('unbookTransport', trip.id, id!)) say({ text: `${item.title} is out of the calendar.`, undo: () => void act('bookTransport', trip.id, id!, {}) })
+    } else if (await act('changeItem', item.id, { booked })) {
+      say({ text: booked ? `${item.title} is booked.` : `${item.title} is not booked anymore.`, undo: () => void act('changeItem', item.id, { booked: !booked }) })
+    }
+  }
+  const lines: ReactNode[] = [[when, until].filter(Boolean).join(' to '), cost && [cost.total, ...cost.rest].join(', ')].filter(Boolean)
+  return (
+    <div className="in-calendar">
+      <b>{item.title}</b>
+      {lines.map((l, i) => <div key={i} className="num">{l}</div>)}
+      {item.info && <p className="soft">{item.info}</p>}
+      <div className="row">
+        <button className="link-button" onClick={() => go({ at: 'trip', id: trip.id, tab: 'calendar', itemId: item.id })}>Show in the calendar</button>
+        <button className="link-button" onClick={() => editItem(trip, item)}>Edit</button>
+        {item.booked ? <button className="link-button" onClick={() => void setBooked(false)}>Not booked after all</button> : <button className="main-button push" onClick={() => void setBooked(true)}>Confirm as booked</button>}
+      </div>
+    </div>
+  )
+}

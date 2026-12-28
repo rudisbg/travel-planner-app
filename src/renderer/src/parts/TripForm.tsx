@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { today, addDays } from '../../../shared/dates'
-import type { Trip, TripFields, ZoneGuess } from '../../../shared/types'
+import { sameName } from '../../../shared/spots'
+import type { FoundPlace, Trip, TripFields, ZoneGuess } from '../../../shared/types'
 import { TRIP_CHECKS, pick, tripProblems } from '../../../shared/validate'
 import { PRESET_COVERS, coverUrl, useApp } from '../app-context'
 import { DateField, Dialog, Field, ZoneSelect, toNumber } from './controls'
 import { plain } from './ItemForm'
+import { PlaceField } from './PlaceField'
+import { shrink } from './shrink'
 
 export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => void }) {
   const { act, say, go, data } = useApp()
@@ -13,6 +16,8 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
   })
   const [people, setPeople] = useState(String(form.people))
   const [error, setError] = useState('')
+  /** Places that were picked from the suggestions, with where they are. */
+  const [at, setAt] = useState<FoundPlace[]>([])
   const [asking, setAsking] = useState(false)
   const [guess, setGuess] = useState<ZoneGuess | null>(null)
   // The zone follows the name of a new trip until the person picks one.
@@ -37,6 +42,9 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
     if (wrong.length) return setError(plain(wrong[0]!) + '.')
     const done = trip ? await act('changeTrip', trip.id, full) : await act('addTrip', full)
     if (!done) return
+    const id = typeof done.value === 'string' ? done.value : trip!.id
+    const names = full.destinations.split(',')
+    for (const { name, lat, lon } of at) if (names.some((n) => sameName(n, name))) await act('setPlace', id, name, { lat, lon })
     onClose()
     if (typeof done.value === 'string') go({ at: 'trip', id: done.value, tab: 'overview' })
   }
@@ -74,17 +82,20 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
           onChange={(day) => set({ startDate: day ?? '', ...(day && (!form.endDate || form.endDate < day) ? { endDate: day } : {}) })} />
       )}</Field>
       <Field label="Last day">{(id) => <DateField id={id} min={form.startDate || undefined} value={form.endDate} onChange={(day) => set({ endDate: day ?? '' })} />}</Field>
-      <Field label="People going" hint="Stays are split by this number. Everything else you add is per person.">{(id) => <input id={id} inputMode="numeric" value={people} onChange={(e) => { setPeople(e.target.value); setError('') }} />}</Field>
+      <Field label="People going">{(id) => <input id={id} inputMode="numeric" value={people} onChange={(e) => { setPeople(e.target.value); setError('') }} />}</Field>
       <div className="field">
         <label htmlFor="trip-zone">Time zone there</label>
         <ZoneSelect id="trip-zone" value={zone} onChange={(timeZone) => { setOwn(true); set({ timeZone }) }} />
         <p className="hint" role="status">
-          {!guess ? 'Keeps times right in Google Calendar.'
+          {!guess ? null
             : guess.zone === zone ? `${own ? 'Fits' : 'Picked from'} ${guess.from}.${guess.several ? ' That country has several time zones, so add a city under Places to be sure.' : ''}`
               : <button type="button" className="link-button" onClick={() => { setOwn(false); set({ timeZone: guess.zone }) }}>Use {guess.zone.replaceAll('_', ' ')}, for {guess.from}</button>}
         </p>
       </div>
-      <Field label="Places" size="all">{(id) => <input id={id} value={form.destinations} placeholder="Bergen, Flåm, Oslo" onChange={(e) => set({ destinations: e.target.value })} />}</Field>
+      <Field label="Places" size="all">{(id) => (
+        <PlaceField id={id} several value={form.destinations} near={data.places.find((p) => p.tripId === trip?.id) ?? null} placeholder="Bergen, Flåm, Oslo"
+          onChange={(destinations) => set({ destinations })} onPick={(destinations, found) => { set({ destinations }); setAt((known) => [...known, found]) }} />
+      )}</Field>
       <Field label="Notes" size="all">{(id) => <textarea id={id} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />}</Field>
       {trip && <div className="field all">
         <span className="label">Photo</span>
@@ -99,14 +110,4 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
       </div>}
     </Dialog>
   )
-}
-
-/** Turns any photo into a JPEG of at most 1600 pixels, the right way up. */
-async function shrink(photo: File): Promise<Uint8Array> {
-  const bitmap = await createImageBitmap(photo)
-  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
-  const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale))
-  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
-  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 })).arrayBuffer())
 }

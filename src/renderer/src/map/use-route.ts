@@ -1,16 +1,49 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { stretches, type Stretch } from '../../../shared/places'
-import { routeOf, sameName, type RouteStop } from '../../../shared/spots'
-import type { Trip } from '../../../shared/types'
+import { metersBetween, routeOf, sameName, type Point, type RouteStop } from '../../../shared/spots'
+import { NO_TRANSPORT, extrasOf, partsOf, type Extra, type Part, type Transport } from '../../../shared/transport'
+import type { Path, PathMode, Snapshot, Trip } from '../../../shared/types'
 import { useApp } from '../app-context'
 
 /** Names that were already looked for since the app started, so a name nobody knows is not asked for again and again. */
 const asked = new Set<string>()
 
-/** The places a trip goes through, and the ones among them that are on the map. New names are looked up by themselves. */
-export function useRoute(trip: Trip): { list: Stretch[]; route: RouteStop[]; missing: string[] } {
-  const { data, act } = useApp()
-  const list = stretches(trip, data.items.filter((i) => i.tripId === trip.id), data.plans.find((p) => p.tripId === trip.id))
+/** A part of the trip as it is drawn on the map. */
+export interface MapWay {
+  key: string
+  points: [lon: number, lat: number][] | null
+  /** Nothing takes you along here yet. */
+  gap: boolean
+  /** How far it is and about how long it takes, when that is known. */
+  meters: number | null
+  minutes: number | null
+}
+
+export interface TripRoute {
+  list: Stretch[]
+  route: RouteStop[]
+  missing: string[]
+  transport: Transport
+  parts: Part[]
+  ways: MapWay[]
+  extras: Extra[]
+}
+
+type Around = Pick<TripRoute, 'list' | 'transport' | 'parts' | 'extras'>
+/** The places a trip goes through and how it gets there. */
+export function aroundTrip(data: Snapshot, trip: Trip): Around {
+  const items = data.items.filter((i) => i.tripId === trip.id)
+  const list = stretches(trip, items, data.plans.find((p) => p.tripId === trip.id))
+  const transport = data.transport[trip.id] ?? NO_TRANSPORT
+  const parts = partsOf(trip, list, items, transport)
+  return { list, transport, parts, extras: extrasOf(trip, list, parts, transport) }
+}
+
+/** The places a trip goes through and how it gets there, with what of it is on the map. New names are looked up by themselves. */
+export function useRoute(trip: Trip): TripRoute {
+  const { data, act, say } = useApp()
+  const around = aroundTrip(data, trip)
+  const { list, parts } = around
   const places = data.places.filter((p) => p.tripId === trip.id)
   const missing = [...new Set(list.map((s) => s.name))].filter((name) => !places.some((p) => sameName(p.name, name)))
   const names = JSON.stringify(missing)
@@ -20,6 +53,92 @@ export function useRoute(trip: Trip): { list: Stretch[]; route: RouteStop[]; mis
     for (const name of fresh) asked.add(trip.id + name)
     void act('findPlaces', trip.id, fresh)
   }, [act, trip.id, names])
+  useEffect(() => {
+    // Older versions could take a mountain for the town of the same name.
+    const key = 'again ' + trip.id
+    if (asked.has(key)) return
+    asked.add(key)
+    void window.planner.call('recheckPlaces', trip.id).then((r) => {
+      if (!r.ok || !r.value.length) return
+      const moved = r.value
+      say({
+        text: `${moved.map((m) => m.name).join(', ')} moved to the right spot on the map.`,
+        undo: () => { for (const m of moved) void act('setPlace', trip.id, m.name, m.from) }
+      })
+    })
+  }, [act, say, trip.id])
+
+  const at = (name: string): Point | undefined => places.find((p) => sameName(p.name, name))
+  const ways = usePaths(parts.flatMap((part) => {
+    const from = at(part.from), to = at(part.to)
+    return from && to ? [{ part, from, to }] : []
+  }))
+  const route = routeOf(list, places)
   // A trip without a list of places goes by its own name, which is not always a place.
-  return { list, route: routeOf(list, places), missing: missing.filter((name) => !sameName(name, trip.name)) }
+  return { ...around, route, missing: missing.filter((name) => !sameName(name, trip.name)), ways }
+}
+
+function modeOf({ way }: Part): PathMode | 'air' {
+  return way === 'flight' ? 'air' : way === 'train' ? 'rail' : way === 'boat' ? 'water' : way === 'bike' ? 'bike' : way === 'walk' ? 'foot' : 'road'
+}
+
+/** Ways that were found or looked for since the app started. Null when there is none. */
+const known = new Map<string, Path | null>()
+const looking = new Map<string, Promise<void>>()
+window.addEventListener('online', () => { for (const [key, path] of known) if (!path) known.delete(key) })
+
+/** A straight line over land looks wrong between two places close by, and fine across a country. */
+const FAR = 150_000
+
+function usePaths(list: { part: Part; from: Point; to: Point }[]): MapWay[] {
+  const [, found] = useState(0)
+  const spot = (p: Point): string => `${p.lat},${p.lon}`
+  const wanted = list.map(({ part, from, to }) => ({ part, from, to, mode: modeOf(part), key: `${modeOf(part)} ${spot(from)} ${spot(to)}` }))
+  const keys = JSON.stringify(wanted.map((w) => w.key))
+  useEffect(() => {
+    let gone = false
+    for (const { mode, key, from, to } of wanted) {
+      if (mode === 'air' || known.has(key)) continue
+      const search = looking.get(key) ?? window.planner.call('findPath', mode, { lat: from.lat, lon: from.lon }, { lat: to.lat, lon: to.lon })
+        .then((r) => { known.set(key, r.ok ? r.value : null); looking.delete(key) })
+      looking.set(key, search)
+      void search.then(() => { if (!gone) found((n) => n + 1) })
+    }
+    return () => { gone = true }
+    // The keys say everything that matters about the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys])
+  return wanted.map(({ part, from, to, mode, key }): MapWay => {
+    const path = known.get(key)
+    const direct = metersBetween(from, to)
+    const base = { key: part.key, gap: part.state === 'gap' }
+    if (mode === 'air') return { ...base, points: arc(from, to), meters: Math.round(direct), minutes: null }
+    if (path) return { ...base, points: path.points, meters: path.meters, minutes: path.minutes }
+    return { ...base, points: path === null && direct > FAR ? [[from.lon, from.lat], [to.lon, to.lat]] : null, meters: null, minutes: null }
+  })
+}
+
+/** The shortest way over the globe, which is what a plane more or less follows. */
+function arc(from: Point, to: Point): [number, number][] {
+  const rad = Math.PI / 180
+  const vector = (p: Point): [number, number, number] => [Math.cos(p.lat * rad) * Math.cos(p.lon * rad), Math.cos(p.lat * rad) * Math.sin(p.lon * rad), Math.sin(p.lat * rad)]
+  const a = vector(from), b = vector(to)
+  const angle = metersBetween(from, to) / 6_371_000
+  if (angle < 1e-6) return [[from.lon, from.lat], [to.lon, to.lat]]
+  let last = from.lon
+  return Array.from({ length: 33 }, (_, i): [number, number] => {
+    const s = Math.sin((1 - i / 32) * angle), e = Math.sin((i / 32) * angle)
+    const [x, y, z] = a.map((v, j) => (v * s + b[j]! * e) / Math.sin(angle)) as [number, number, number]
+    let lon = Math.atan2(y, x) / rad
+    // Keeps the line in one piece where the map begins and ends.
+    lon += Math.round((last - lon) / 360) * 360
+    last = lon
+    return [lon, Math.atan2(z, Math.hypot(x, y)) / rad]
+  })
+}
+
+/** "about 35 min", "about 1 h 40 min" */
+export function howLong(minutes: number): string {
+  const m = minutes < 10 ? Math.max(1, Math.round(minutes)) : Math.round(minutes / 5) * 5
+  return `about ${m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`}`
 }

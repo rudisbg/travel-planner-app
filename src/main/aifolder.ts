@@ -5,10 +5,12 @@ import { stayCost, summarise } from '../shared/costs'
 import { rangeLabel } from '../shared/dates'
 import type { Rates } from '../shared/money'
 import { nightBlocks, outsideTrip } from '../shared/plan'
+import { stretches } from '../shared/places'
 import { sameName as same, type SpotFields } from '../shared/spots'
 import { MAX_PLANS, planLetter } from '../shared/stays'
-import type { Item, ItemFields, Plan, Spot, Trip, TripFields } from '../shared/types'
-import { BLANK_ITEM, ITEM_CHECKS, SPOT_CHECKS, TRIP_CHECKS, itemProblems, pick, problems, spotProblems, tripProblems } from '../shared/validate'
+import { blankOffer, blankRental, extrasOf, openRentals, partsOf, rentalSpan, timingOf, wayName, type Offer, type Part, type Transport } from '../shared/transport'
+import { SHARED_KINDS, type Item, type ItemFields, type Kind, type Plan, type Spot, type Trip, type TripFields } from '../shared/types'
+import { ITEM_CHECKS, OFFER_CHECKS, SPOT_CHECKS, TRIP_CHECKS, blankItem, itemProblems, pick, problems, spotProblems, tripProblems } from '../shared/validate'
 import guide from './ai-guide.md?raw'
 import { knownZone } from './geo'
 import type { Store } from './store'
@@ -63,7 +65,7 @@ export class AiFolder {
       const slug = trip.name.normalize('NFKD').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40) || 'trip'
       const name = `${slug}--${trip.id.slice(0, 8)}.json`
       names.add(name)
-      writeFileSync(this.at('trips', name), JSON.stringify(readable(trip, ...([items, plans, spots].map((list) => list.filter((x) => x.tripId === trip.id)) as [Item[], Plan[], Spot[]]), share, rates), null, 2) + '\n')
+      writeFileSync(this.at('trips', name), JSON.stringify(readable(trip, ...([items, plans, spots].map((list) => list.filter((x) => x.tripId === trip.id)) as [Item[], Plan[], Spot[]]), this.store.transport(trip.id), share, rates), null, 2) + '\n')
     }
     for (const old of readdirSync(this.at('trips'))) {
       if (COPY_NAME.test(old) && !names.has(old)) rmSync(this.at('trips', old), { force: true })
@@ -159,10 +161,26 @@ export class AiFolder {
       report.added.push({ id: made.id, title: made.name })
       return
     }
-    if (type !== 'item') throw new Error('"type" must be "trip", "item" or "spot"')
+    if (type === 'rentalCar') {
+      fail([...problems(OFFER_CHECKS, fields), ...missing(fields, ['company'])])
+      const { id: tripId, name: tripName } = this.findTrip(tripRef)
+      const transport = this.store.transport(tripId)
+      const rental = openRentals(transport, this.store.items())[0] ?? blankRental(randomUUID())
+      const offer: Offer = { ...blankOffer('EUR'), ...fields, id: randomUUID(), batchId }
+      const twin = rental.offers.find((o) => same(o.company, offer.company) && o.size === offer.size && o.automatic === offer.automatic && o.price === offer.price)
+      if (twin) {
+        report.skipped.push(`${offer.company}: already with the rental cars of ${tripName}`)
+        return
+      }
+      const next = { ...rental, offers: [...rental.offers, offer] }
+      this.store.saveTransport(tripId, { ...transport, rentals: transport.rentals.includes(rental) ? transport.rentals.map((r) => (r === rental ? next : r)) : [...transport.rentals, next] })
+      report.added.push({ id: offer.id, title: offer.company })
+      return
+    }
+    if (type !== 'item') throw new Error('"type" must be "trip", "item", "spot" or "rentalCar"')
     fail([...problems(ITEM_CHECKS, fields), ...missing(fields, ['kind', 'title']), ...perPersonOnly(fields.kind, fields)])
     const trip = this.findTrip(tripRef)
-    const full = { ...BLANK_ITEM, ...fields } as ItemFields
+    const full = { ...blankItem(fields.kind as Kind), ...fields } as ItemFields
     fail(itemProblems(full))
     if (outsideTrip(trip, full as Item)) {
       throw new Error(`The dates are outside the trip, which runs from ${rangeLabel(trip.startDate, trip.endDate)}`)
@@ -243,17 +261,26 @@ const asSpot = ({ category, ...fields }: Json): Json => (category === undefined 
 
 const failed = (file: string, problem: string): Report => ({ file, added: [], waitingForApproval: [], skipped: [], problems: [{ entry: 'file', problem }] })
 const missing = (fields: Json, keys: string[]): string[] => keys.filter((k) => fields[k] === undefined).map((k) => `"${k}" is missing`)
-const perPersonOnly = (kind: unknown, fields: Json): string[] =>
-  kind !== 'stay' && ((fields.basis !== undefined && fields.basis !== 'person') || (fields.people !== undefined && fields.people !== null))
-    ? ['Only a stay is priced for the group. Give the price for one person, and leave out "basis" and "people"'] : []
+function perPersonOnly(kind: unknown, fields: Json): string[] {
+  if (kind === 'stay') return []
+  const bases = SHARED_KINDS.includes(kind as Kind) ? ['person', 'total'] : ['person']
+  if (fields.basis !== undefined && !bases.includes(fields.basis as string)) {
+    return [bases.length > 1 ? `"basis" of a ${kind} must be "person" or "total"` : 'This is not priced for the group. Give the price for one person, and leave out "basis"']
+  }
+  return fields.people !== undefined && fields.people !== null ? ['"people" is only for a stay. Leave it out'] : []
+}
 function fail(list: string[]): void {
   if (list.length) throw new Error([...new Set(list)].join('. '))
 }
 
+const STATE: Record<Part['state'], string> = { gap: 'no transport yet', picked: 'not booked yet', booked: 'booked', sorted: 'no booking needed' }
+
 /** What the AI sees of a trip. Booking references stay out unless they are shared in the settings. */
-function readable(trip: Trip, items: Item[], plans: Plan[], spots: Spot[], shareReferences: boolean, rates: Rates | null): Json {
+function readable(trip: Trip, items: Item[], plans: Plan[], spots: Spot[], transport: Transport, shareReferences: boolean, rates: Rates | null): Json {
   const euros = { currency: 'EUR', rates }
-  const costs = summarise(trip, items, euros)
+  const list = stretches(trip, items, plans[0])
+  const parts = partsOf(trip, list, items, transport)
+  const costs = summarise(trip, items, euros, extrasOf(trip, list, parts, transport))
   return {
     id: trip.id,
     ...pick(trip, TRIP_CHECKS),
@@ -266,6 +293,24 @@ function readable(trip: Trip, items: Item[], plans: Plan[], spots: Spot[], share
     stayPlans: plans.map((plan, i) => ({
       plan: planLetter(i),
       stops: plan.stops.map(({ place, startDate, endDate, lodging, pickedId }) => ({ place, startDate, endDate, lodging, pickedStayId: pickedId }))
+    })),
+    gettingAround: parts.map((part) => {
+      const { startDate, startTime, endDate, endTime } = timingOf(part)
+      return {
+        from: part.from, to: part.to, by: part.way ? wayName(part) : null, state: STATE[part.state], startDate, startTime, endDate, endTime,
+        ...(part.leg && part.state !== 'booked' && !part.rental ? { price: part.leg.price, currency: part.leg.currency, basis: part.leg.basis, company: part.leg.company, link: part.leg.link, note: part.leg.note } : {}),
+        inCalendarAs: part.items.map((i) => i.id)
+      }
+    }),
+    rentalCars: transport.rentals.map((rental) => {
+      const span = rentalSpan(rental, parts)
+      return {
+        pickUp: span?.from ?? null, dropOff: span?.to ?? null, days: span?.days ?? null, notes: rental.notes, inCalendarAs: rental.itemId,
+        offers: rental.offers.map(({ id, batchId, ...offer }) => ({ ...offer, picked: id === rental.pickedId, addedByAi: batchId !== null }))
+      }
+    }),
+    cityTickets: transport.tickets.map(({ on, passes, ...ticket }) => ({
+      ...ticket, passes: passes.map(({ id: _, ...pass }) => pass), days: Object.entries(on).map(([day, { pass }]) => ({ day, ticket: passes.find((p) => p.id === pass)?.name ?? 'Single tickets' }))
     })),
     items: items.map((item) => {
       const { reference, ...fields } = pick(item, ITEM_CHECKS) as unknown as ItemFields

@@ -1,5 +1,5 @@
 import { addDays, dayRange, daysBetween, listDays, shortDay, weekdayIndex } from './dates'
-import type { Item, Trip } from './types'
+import { TRAVEL_KINDS, type Item, type Trip } from './types'
 
 /** One line on a day: the item itself, or its return or arrival on a later day. */
 export interface Entry {
@@ -27,7 +27,7 @@ export function entriesOn(items: Item[], day: string): Entry[] {
 
 function endTitle(item: Item): string {
   if (item.kind === 'car') return 'Return the car'
-  if (['flight', 'train', 'bus', 'ferry', 'drive'].includes(item.kind)) return `Arrive: ${item.title}`
+  if (TRAVEL_KINDS.includes(item.kind)) return `Arrive: ${item.title}`
   return `Ends: ${item.title}`
 }
 

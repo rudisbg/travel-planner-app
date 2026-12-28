@@ -1,6 +1,6 @@
 import { addDays, dateStyle, dayRange, daysBetween, isDay, longDay, rangeLabel, shortDay, toDay, weekdayIndex } from './dates'
 import { CURRENCIES, money } from './money'
-import type { ItemFields, Kind, Trip } from './types'
+import { TRAVEL_KINDS as TRAVEL, type ItemFields, type Kind, type Trip } from './types'
 
 export interface QuickAdd {
   kind: Kind
@@ -47,7 +47,6 @@ const KIND_WORDS: [RegExp, Kind][] = [
   [rx('hike|hiking|walk|trail|trek'), 'hike']
 ]
 const STAY = rx('hotel|hostel|apartment|airbnb|guest\\s?house|cabin|mountain hut|campsite|camping|villa|motel|stay')
-const TRAVEL: Kind[] = ['flight', 'train', 'bus', 'ferry', 'drive']
 
 // Words that say which money it is. "Kr" is left out, because four countries use it.
 const SIGNS: Record<string, string> = { '€': 'EUR', '£': 'GBP', $: 'USD', '¥': 'JPY', euro: 'EUR', euros: 'EUR', yen: 'JPY', pounds: 'GBP', dollars: 'USD' }

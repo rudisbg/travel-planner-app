@@ -21,7 +21,7 @@ const blank = (at: Point, name = ''): SpotFields => ({ name, type: 'nature', kin
 
 export function TripMap({ trip }: { trip: Trip }) {
   const { data, act, say, go, editItem } = useApp()
-  const { route, list, missing } = useRoute(trip)
+  const { route, ways, list, missing } = useRoute(trip)
   const unit = data.settings.distance
   const spots = data.spots.filter((s) => s.tripId === trip.id)
   const [type, setType] = useState<SpotType | 'all'>('all')
@@ -50,6 +50,13 @@ export function TripMap({ trip }: { trip: Trip }) {
     return () => window.removeEventListener('keydown', stopPlacing)
   }, [placing])
 
+  const moveSpot = async ({ id, name, lat, lon }: Spot, at: Point): Promise<void> => {
+    if (await act('changeSpot', id, { lat: at.lat, lon: at.lon })) say({ text: `${name} moved.`, undo: () => void act('changeSpot', id, { lat, lon }) })
+  }
+  const moveStop = async (name: string, at: Point): Promise<void> => {
+    const before = route.find((s) => sameName(s.name, name))
+    if (await act('setPlace', trip.id, name, { lat: at.lat, lon: at.lon })) say({ text: before ? `${name} moved.` : `${name} is on the map.`, undo: before && (() => void act('setPlace', trip.id, name, { lat: before.lat, lon: before.lon })) })
+  }
   const place = async (at: Point, found?: FoundPlace): Promise<void> => {
     if (!placing) return
     setPlacing(null)
@@ -57,14 +64,9 @@ export function TripMap({ trip }: { trip: Trip }) {
       const kind = found?.type ? { type: found.type, kind: found.kind ?? kindsOf(found.type)[0]! } : {}
       setDraft({ spot: null, fields: { ...blank(at, found?.name), ...kind }, trail: null })
     } else if (placing.for === 'spot') {
-      const { id, name, lat, lon } = placing.spot
-      if (await act('changeSpot', id, { lat: at.lat, lon: at.lon })) say({ text: `${name} moved.`, undo: () => void act('changeSpot', id, { lat, lon }) })
-      setPicked({ spot: id })
-    } else {
-      const before = route.find((s) => sameName(s.name, placing.name))
-      const { name } = placing
-      if (await act('setPlace', trip.id, name, { lat: at.lat, lon: at.lon })) say({ text: `${name} is on the map.`, undo: before && (() => void act('setPlace', trip.id, name, { lat: before.lat, lon: before.lon })) })
-    }
+      await moveSpot(placing.spot, at)
+      setPicked({ spot: placing.spot.id })
+    } else await moveStop(placing.name, at)
   }
   const remove = async (s: Spot): Promise<void> => {
     if (await act('removeSpot', s.id)) say({ text: `${s.name} removed.`, undo: () => void act('restore', 'spot', s.id) })
@@ -83,7 +85,7 @@ export function TripMap({ trip }: { trip: Trip }) {
           {spots.length > 0 && route.length > 0 && <Choices label="Sort by" options={[['type', 'By type'], ['stop', 'By stop']]} value={sort} onPick={setSort} />}
         </header>
         <div className="scroll">
-          {!spots.length && <p className="none">Nothing saved yet. Add the food, views, hikes and swims you want to remember.</p>}
+          {!spots.length && <p className="none">Nothing saved yet.</p>}
           {groups.map(([title, places]) => (
             <section key={title}>
               <h3>{title} <span>{places.length}</span></h3>
@@ -134,8 +136,8 @@ export function TripMap({ trip }: { trip: Trip }) {
         )}
       </>}>
       <Trails spots={shown} />
-      <Route route={route} onPick={(name) => setPicked({ stop: name })} />
-      {shown.map((s) => <Pin key={s.id} spot={s} picked={s === spot} onPick={() => setPicked({ spot: s.id })} />)}
+      <Route route={route} ways={ways} onPick={(name) => setPicked({ stop: name })} onDrop={(name, at) => void moveStop(name, at)} />
+      {shown.map((s) => <Pin key={s.id} spot={s} picked={s === spot} onPick={() => setPicked({ spot: s.id })} onDrop={(at) => void moveSpot(s, at)} />)}
       <Follow at={spot ?? null} />
     </MapView>
 
@@ -284,7 +286,7 @@ function SpotForm({ trip, draft, onClose, onSaved }: { trip: Trip; draft: Draft;
         <div className="field all">
           <span className="label">Trail</span>
           <div className="row">
-            <span>{trail ? trailLine(trail, data.settings.distance) : 'A trail file (GPX) draws the route on the map.'}</span>
+            {trail && <span>{trailLine(trail, data.settings.distance)}</span>}
             <TrailButton className="link-button" label={trail ? 'Open another file' : 'Open a trail file'} onError={setError} onTrail={(name, next) => { setTrail(next); set(form.name ? {} : { name }) }} />
             {trail && <button type="button" className="link-button" onClick={() => setTrail(null)}>Remove the trail</button>}
           </div>

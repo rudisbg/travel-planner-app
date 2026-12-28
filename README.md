@@ -6,7 +6,9 @@ costs in one place instead of in a spreadsheet.
 - **Overview:** every place of the trip, what is still missing, and what it costs per person.
 - **Calendar:** add things in one sentence, such as `concert nov 22 20:00`, and export them to Google Calendar.
 - **Stays:** compare places to sleep, split the price over the group, and try out different plans.
+- **Transport:** fill the gaps between places, compare rental cars, and see whether a city pass is worth it.
 - **Map:** save places to eat, see, hike and swim, add trail files, and send everything to Google Maps on your phone.
+- **Past trips:** a page with your photos, stars, route and costs for every trip that is over.
 - **Money:** type prices in any currency and see them in your own.
 - **AI chats:** let an AI chat you already use add ideas to a trip. You can undo them.
 

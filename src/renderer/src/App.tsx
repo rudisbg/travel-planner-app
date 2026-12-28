@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { rangeLabel, writeDatesAs } from '../../shared/dates'
+import { rangeLabel, today, writeDatesAs } from '../../shared/dates'
 import { notesSince } from '../../shared/notes'
 import type { Item, ItemFields, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 import { Context, type AppContext, type Place, type Tab, type Toast } from './app-context'
@@ -12,8 +12,11 @@ import { Calendar } from './screens/Calendar'
 import { TripMap } from './screens/Map'
 import { Overview } from './screens/Overview'
 import { SettingsPage } from './screens/Settings'
+import { Memories } from './screens/Memories'
+import { Recap } from './screens/Recap'
 import { Stays } from './screens/Stays'
 import { Trips } from './screens/Trips'
+import { Transport } from './transport/Transport'
 
 type Form = { type: 'item'; trip: Trip; item: Item | null; start?: Partial<ItemFields>; onAdded?: (id: string) => void } | { type: 'stay'; trip: Trip; stay: Item | null; stop: Stop | null } | { type: 'trip'; trip: Trip | null }
 
@@ -80,28 +83,31 @@ export function App() {
   writeDatesAs(data.settings.dateFormat)
 
   const trip = place.at === 'trip' ? data.trips.find((t) => t.id === place.id) : undefined
-  const tabs: [Tab, string][] = [['overview', 'Overview'], ['calendar', 'Calendar'], ['stays', 'Stays'], ['map', 'Map']]
+  const past = trip !== undefined && trip.endDate < today()
+  const tabs: [Tab, string][] = [['overview', 'Overview'], ['calendar', 'Calendar'], ['stays', 'Stays'], ['transport', 'Transport'], ['map', 'Map'], ...(past ? [['memories', 'Memories'] as [Tab, string]] : [])]
 
   return (
     <Context value={context}>
       <div className="app">
         {update.step === 'ready' && !later && (
           <div className="update" role="status">
-            <span>Version {update.version} is ready. Your trips stay as they are.</span>
+            <span>Version {update.version} is ready.</span>
             <button className="main-button" onClick={() => void act('installUpdate')}>Restart and update</button>
             <button className="plain-button" onClick={() => setLater(true)}>When I close the app</button>
           </div>
         )}
 
-        {trip && place.at === 'trip' ? <>
+        {trip && place.at === 'trip' && place.tab === 'recap' ? <Recap key={trip.id} trip={trip} /> : trip && place.at === 'trip' ? <>
           <Bar at="trip" title={trip.name} dates={rangeLabel(trip.startDate, trip.endDate)}>
             <nav aria-label="Trip">
               {tabs.map(([tab, label]) => <button key={tab} aria-current={place.tab === tab ? 'page' : undefined} onClick={() => setPlace({ at: 'trip', id: trip.id, tab })}>{label}</button>)}
               <button onClick={() => context.editTrip(trip)}>Edit trip</button>
             </nav>
+            {past && <button className="main-button" onClick={() => setPlace({ at: 'trip', id: trip.id, tab: 'recap' })}>Back to recap</button>}
           </Bar>
           <main className={'page' + (place.tab === 'overview' ? ' overview' : place.tab === 'map' ? ' map-page' : '')}>
-            {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'map' ? <TripMap key={trip.id} trip={trip} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
+            {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'map' ? <TripMap key={trip.id} trip={trip} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} />
+              : place.tab === 'transport' ? <Transport key={trip.id} trip={trip} start={place.part} /> : place.tab === 'memories' ? <Memories key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
           </main>
         </> : place.at === 'settings' ? <SettingsPage /> : <Trips />}
 

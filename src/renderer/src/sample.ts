@@ -1,6 +1,7 @@
 import { addDays, today } from '../../shared/dates'
 import type { SpotFields } from '../../shared/spots'
-import type { ItemFields, Lodging, TripFields } from '../../shared/types'
+import { blankOffer, blankRental, needsBooking, type Leg, type Offer, type Transport, type Way } from '../../shared/transport'
+import type { ItemFields, Lodging, Memories, TripFields } from '../../shared/types'
 import type { AppContext } from './app-context'
 
 /** First and last day, counted from the start of the trip. */
@@ -20,7 +21,15 @@ interface Sample {
   spots?: (Omit<SpotFields, 'note' | 'link'> & { note?: string })[]
   /** The stops of plan A, plan B and so on, with the stays to compare. */
   plans?: { place: string; days: Days; lodging?: Lodging; options: Option[] }[][]
+  transport?: (day: (n: number) => string) => Transport
+  memories?: Memories
 }
+
+const leg = (from: string, to: string, day: string, way: Way, more: Partial<Leg> = {}): Leg => ({
+  id: crypto.randomUUID(), from, to, day, way, name: '', needs: needsBooking(way), startTime: null, endTime: null, later: 0, price: null, currency: 'EUR', basis: 'person', company: '',
+  link: '', note: '', rentalId: null, itemId: null, ...more
+})
+const car = (company: string, more: Partial<Offer>): Offer => ({ ...blankOffer('EUR'), id: crypto.randomUUID(), company, ...more })
 
 const inDays = (n: number) => (): string => addDays(today(), n)
 const nextNewYear = (): string => {
@@ -58,6 +67,36 @@ export const SAMPLES: Sample[] = [
         { title: 'Rooms above the bakery', price: 145, basis: 'night', rating: '8.4 / 10', payment: 'arrival' }
       ] }
     ]]
+  },
+  {
+    cover: 'lake', about: '8 days, 4 people, rental cars to compare and city tickets', start: inDays(75), length: 7,
+    trip: { name: 'Slovenia by car (sample)', destinations: 'Ljubljana, Bled, Kranjska Gora', people: 4, timeZone: 'Europe/Ljubljana' },
+    at: { Ljubljana: [46.05, 14.506], Bled: [46.369, 14.114], 'Kranjska Gora': [46.485, 13.786] },
+    items: [
+      { kind: 'flight', title: 'Flight to Ljubljana', booked: true, on: 0, startTime: '08:45', endTime: '10:00', endPlace: 'Ljubljana', price: 85 },
+      { kind: 'stay', title: 'Flat by the river', place: 'Ljubljana', booked: true, on: 0, until: 2, price: 240 },
+      { kind: 'stay', title: 'Guesthouse with a lake view', place: 'Bled', booked: true, on: 2, until: 4, price: 310 },
+      { kind: 'hike', title: 'Walk around the lake', place: 'Bled', on: 3, startTime: '09:30' },
+      { kind: 'stay', title: 'Mountain apartment', place: 'Kranjska Gora', booked: true, on: 4, until: 6, price: 280 },
+      { kind: 'stay', title: 'Room near the station', place: 'Ljubljana', booked: true, on: 6, until: 7, price: 130 },
+      { kind: 'flight', title: 'Flight home', booked: true, on: 7, startTime: '18:05', endTime: '19:20', place: 'Ljubljana', price: 90 }
+    ],
+    transport: (day) => {
+      const cars = [
+        car('Green Fox Cars', { seats: 5, price: 29, partial: 12, full: 21, insurance: 'partial', risk: { none: 1500, partial: 400, full: 0 }, deposit: 800, abroad: false, where: 'Slovenia only', distance: 'No km limit', note: 'Needs 2 credit cards in the driver’s name.' }),
+        car('Blue Lake Rental', { size: 'Estate', seats: 5, automatic: true, price: 38, partial: 14, full: 24, insurance: 'partial', risk: { none: 1800, partial: 500, full: 0 }, deposit: 600, abroad: true, where: 'Austria, Italy, Croatia', distance: '200 km a day', note: 'Debit card is fine. Driver 21 or older.' }),
+        car('Three Peaks Cars', { size: 'Small', seats: 4, price: 27, partial: 10, full: 19, insurance: 'full', risk: { none: 1200, partial: 350, full: 0 }, deposit: 1200, abroad: true, where: 'EU, €25 extra', distance: '250 km a day', note: 'One credit card. Driver 25 or older.' })
+      ]
+      const rental = { ...blankRental(crypto.randomUUID()), startTime: '11:00', notes: 'Two drivers, 4 people and 3 big bags.', offers: cars, pickedId: cars[1]!.id }
+      return {
+        legs: [leg('Ljubljana', 'Bled', day(2), 'car', { rentalId: rental.id }), leg('Bled', 'Kranjska Gora', day(4), 'car', { rentalId: rental.id })],
+        rentals: [rental],
+        tickets: [{
+          city: 'Ljubljana', currency: 'EUR', single: 1.3, rides: 4, passes: [{ id: 'day', name: 'Day pass', price: 4.5, days: 1, people: 1 }],
+          on: { [day(0)]: { pass: 'day', start: day(0) }, [day(1)]: { pass: 'day', start: day(1) } }, bought: false, note: ''
+        }]
+      }
+    }
   },
   {
     cover: 'fuji', about: 'A whole month, 2 people, half the stays booked and two plans for the rest', start: inDays(95), length: 30,
@@ -165,8 +204,16 @@ export const SAMPLES: Sample[] = [
       { kind: 'flight', title: 'Flight to Lisbon', booked: true, on: 0, startTime: '06:45', endPlace: 'Lisbon', price: 120 },
       { kind: 'stay', title: 'Tiled apartment', place: 'Lisbon', booked: true, on: 0, until: 4, price: 460 },
       { title: 'Palace on the hill', place: 'Sintra', booked: true, on: 2, startTime: '10:00', price: 20 },
+      { kind: 'food', title: 'Custard tarts, twice', place: 'Lisbon', booked: true, on: 3, startTime: '11:00', price: 8 },
       { kind: 'flight', title: 'Flight home', booked: true, on: 4, startTime: '15:30', place: 'Lisbon', price: 110 }
-    ]
+    ],
+    memories: {
+      who: 'Marta', best: 'The first tram up the hill\nSunset from the poppy field', next: 'Stay a night in Sintra\nBring better shoes for the stairs', folder: null,
+      places: [
+        { name: 'Lisbon', rating: 4, story: 'Steep streets, good coffee and laundry in every window. We walked more than planned and did not mind.', photos: ['preset:poppies', 'preset:edinburgh'], main: 'preset:poppies' },
+        { name: 'Sintra', rating: 5, story: 'We were there before the buses and had the garden to ourselves.', photos: ['preset:hills'], main: null }
+      ]
+    }
   }
 ]
 
@@ -183,6 +230,8 @@ export async function addSampleTrip(act: AppContext['act'], sample: Sample): Pro
   }
   for (const [name, [lat, lon]] of Object.entries(sample.at)) await act('setPlace', trip, name, { lat, lon })
   for (const spot of sample.spots ?? []) await act('addSpot', trip, { note: '', link: '', ...spot }, null)
+  if (sample.transport) await act('saveTransport', trip, sample.transport(day))
+  if (sample.memories) await act('saveMemories', trip, sample.memories)
   const first = (await act('load'))?.value.plans.find((p) => p.tripId === trip)?.id
   for (const [i, stops] of (sample.plans ?? []).entries()) {
     const plan = i ? (await act('addPlan', trip, null))?.value : first

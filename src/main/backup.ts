@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Store } from './store'
+import { SUBFOLDERS, type Store } from './store'
 import { UserError } from './user-error'
 
 const stamp = (now: Date): string => {
@@ -15,7 +15,7 @@ export function backUp(store: Store, into: string, now = new Date()): string {
   mkdirSync(folder)
   try {
     store.copyDatabase(join(folder, 'trips.db'))
-    for (const sub of ['tickets', 'covers']) cpSync(join(store.folder, sub), join(folder, sub), { recursive: true })
+    for (const sub of SUBFOLDERS) cpSync(join(store.folder, sub), join(folder, sub), { recursive: true })
   } catch (error) {
     rmSync(folder, { recursive: true, force: true })
     throw error
@@ -34,7 +34,7 @@ export function restoreBackup(store: Store, from: string, now = new Date()): voi
   try {
     for (const end of ['', '-wal', '-shm']) rmSync(store.dbFile + end, { force: true })
     cpSync(join(from, 'trips.db'), store.dbFile)
-    for (const sub of ['tickets', 'covers']) {
+    for (const sub of SUBFOLDERS) {
       rmSync(join(store.folder, sub), { recursive: true, force: true })
       if (existsSync(join(from, sub))) cpSync(join(from, sub), join(store.folder, sub), { recursive: true })
     }

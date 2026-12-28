@@ -1,15 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { NO_TRANSPORT, type Transport } from '../shared/transport'
 import { MAX_PLANS } from '../shared/stays'
 import { sameName as same, type Point, type SpotFields } from '../shared/spots'
 import type {
-  Batch, Item, ItemFields, PlaceAt, Plan, Proposal, Removable, Settings, Snapshot, Source, Spot, Stop, StopFields, Ticket, Trail, Trip, TripFields
+  Batch, Item, ItemFields, Memories, Path, Photo, PlaceAt, Plan, Proposal, Removable, Settings, Snapshot, Source, Spot, Stop, StopFields, Ticket, Trail, Trip, TripFields
 } from '../shared/types'
-import { BLANK_ITEM, ITEM_CHECKS, SPOT_CHECKS, STOP_CHECKS, TRIP_CHECKS, itemProblems, settle, spotProblems, stopProblems, tripProblems } from '../shared/validate'
+import {
+  ITEM_CHECKS, SPOT_CHECKS, STOP_CHECKS, TRIP_CHECKS, blankItem, itemProblems, memoryProblems, settle, spotProblems, stopProblems, transportProblems, tripProblems
+} from '../shared/validate'
 import { staysAndPricesPerPerson } from './migrate-2'
 import { MAP_AND_CURRENCIES } from './migrate-3'
+import { TRANSPORT_AND_MEMORIES } from './migrate-4'
 import { UserError } from './user-error'
 
 /** Each entry moves the database one version up. Never change one that has shipped; add a new one. */
@@ -36,7 +40,8 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
    ) STRICT;
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
   staysAndPricesPerPerson,
-  MAP_AND_CURRENCIES
+  MAP_AND_CURRENCIES,
+  TRANSPORT_AND_MEMORIES
 ]
 
 const DEFAULTS: Settings = {
@@ -60,7 +65,10 @@ const only = <K extends string>(from: Partial<Record<K, unknown>>, keys: K[]): R
     return [k, (typeof v === 'boolean' ? Number(v) : v) as SQLInputValue]
   }))
 
-/** Holds all trip data: one SQLite file, with tickets and cover photos beside it. */
+/** What is kept as files beside the database. */
+export const SUBFOLDERS = ['tickets', 'covers', 'photos']
+
+/** Holds all trip data: one SQLite file, with tickets and photos beside it. */
 export class Store {
   private db!: DatabaseSync
 
@@ -69,7 +77,7 @@ export class Store {
   }
 
   open(): void {
-    for (const sub of ['tickets', 'covers']) mkdirSync(join(this.folder, sub), { recursive: true })
+    for (const sub of SUBFOLDERS) mkdirSync(join(this.folder, sub), { recursive: true })
     this.db = new DatabaseSync(this.dbFile)
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
     const { user_version: version } = this.db.prepare('PRAGMA user_version').get() as { user_version: number }
@@ -175,6 +183,17 @@ export class Store {
     return this.all<PlaceAt>('SELECT tripId, name, lat, lon FROM places')
   }
 
+  /** What a trip has saved in one of the tables that hold it whole. */
+  private pieces<T>(table: 'transport' | 'memories'): Record<string, T> {
+    return Object.fromEntries(this.all<{ tripId: string; data: string }>(
+      `SELECT tripId, data FROM ${table} JOIN trips ON trips.id = tripId WHERE trips.deletedAt IS NULL`
+    ).map((r) => [r.tripId, JSON.parse(r.data) as T]))
+  }
+
+  transport(tripId: string): Transport {
+    return this.pieces<Transport>('transport')[tripId] ?? NO_TRANSPORT
+  }
+
   settings(): Settings {
     const saved = Object.fromEntries(this.all<{ key: string; value: string }>('SELECT * FROM settings').map((s) => [s.key, JSON.parse(s.value)]))
     return { ...DEFAULTS, ...saved }
@@ -187,6 +206,8 @@ export class Store {
       plans: this.plans(),
       spots: this.spots(),
       places: this.places(),
+      transport: this.pieces('transport'),
+      memories: this.pieces('memories'),
       batches: this.all<Omit<Batch, 'undone'> & { undone: number }>('SELECT * FROM batches ORDER BY createdAt DESC, rowid DESC LIMIT 50')
         .map((b) => ({ ...b, undone: Boolean(b.undone) })),
       proposals: this.proposals(),
@@ -243,7 +264,7 @@ export class Store {
   /** A stay that is not booked becomes an option in a plan: the given one, or else the first. */
   addItem(tripId: string, fields: Partial<ItemFields>, origin: Origin = YOU, planId?: string): Item {
     this.trip(tripId)
-    const full = settle({ ...BLANK_ITEM, ...fields })
+    const full = settle({ ...blankItem(fields.kind), ...fields })
     refuse(itemProblems(full))
     const now = new Date().toISOString()
     const id = randomUUID()
@@ -308,12 +329,92 @@ export class Store {
   }
 
   /** Remembers where a place that the trip goes through is on the map. */
-  setPlace(tripId: string, name: string, at: Point): void {
+  setPlace(tripId: string, name: string, at: Point, source: 'you' | 'found' = 'you'): void {
     this.trip(tripId)
     refuse(spotProblems({ name, type: 'nature', kind: 'Other', note: '', link: '', lat: at.lat, lon: at.lon }))
     const old = this.places().filter((p) => p.tripId === tripId && same(p.name, name))
     for (const p of old) this.db.prepare('DELETE FROM places WHERE tripId = ? AND name = ?').run(tripId, p.name)
-    this.insert('places', { tripId, name: name.trim(), lat: at.lat, lon: at.lon })
+    this.insert('places', { tripId, name: name.trim(), lat: at.lat, lon: at.lon, source })
+  }
+
+  /** Places that were put on the map before the app looked for towns first. */
+  oldPlaces(tripId: string): PlaceAt[] {
+    return this.all<PlaceAt>("SELECT tripId, name, lat, lon FROM places WHERE tripId = ? AND source = 'old'", tripId)
+  }
+
+  /** Remembers that a place was looked at again. */
+  checkedPlace(tripId: string, name: string): void {
+    this.db.prepare("UPDATE places SET source = 'found' WHERE tripId = ? AND name = ?").run(tripId, name)
+  }
+
+  /** A way over the map that was found before. */
+  path(key: string): Path | undefined {
+    const found = this.all<{ data: string }>('SELECT data FROM paths WHERE key = ?', key)[0]
+    return found && JSON.parse(found.data) as Path
+  }
+
+  keepPath(key: string, path: Path): void {
+    this.db.prepare('INSERT OR REPLACE INTO paths (key, data) VALUES (?, ?)').run(key, JSON.stringify(path))
+  }
+
+  // ---------- transport ----------
+
+  saveTransport(tripId: string, transport: Transport): void {
+    this.trip(tripId)
+    refuse(transportProblems(transport))
+    this.savePiece('transport', tripId, transport)
+  }
+
+  private savePiece(table: 'transport' | 'memories', tripId: string, data: object): void {
+    this.db.prepare(`INSERT OR REPLACE INTO ${table} (tripId, data) VALUES (?, ?)`).run(tripId, JSON.stringify(data))
+  }
+
+  /** Puts a part of the way or a rental car in the calendar as booked. One that was booked before gets its old entry back, with its tickets. */
+  bookTransport(tripId: string, id: string, fields: Partial<ItemFields>): string {
+    return this.transaction(() => {
+      const transport = this.transport(tripId)
+      const what = [...transport.legs, ...transport.rentals].find((x) => x.id === id)
+      if (!what) throw new UserError('That is no longer in the trip.')
+      const before = what.itemId && this.all<{ id: string }>('SELECT id FROM items WHERE id = ? AND tripId = ?', what.itemId, tripId)[0]
+      if (before) {
+        this.update('items', before.id, { deletedAt: null })
+        this.changeItem(before.id, { ...fields, booked: true })
+        return before.id
+      }
+      what.itemId = this.addItem(tripId, { ...fields, booked: true }).id
+      this.saveTransport(tripId, transport)
+      return what.itemId
+    })
+  }
+
+  /** Takes it out of the calendar again. What was changed there about the time and price is kept. */
+  unbookTransport(tripId: string, id: string): void {
+    this.transaction(() => {
+      const transport = this.transport(tripId)
+      const leg = transport.legs.find((l) => l.id === id)
+      const itemId = (leg ?? transport.rentals.find((r) => r.id === id))?.itemId
+      const item = this.items().find((i) => i.id === itemId)
+      if (!item) return
+      if (leg) {
+        Object.assign(leg, { startTime: item.startTime, endTime: item.endTime, price: item.price, currency: item.currency, basis: item.basis === 'total' ? 'total' : 'person', link: item.link })
+        this.saveTransport(tripId, transport)
+      }
+      this.removeItem(item.id)
+    })
+  }
+
+  // ---------- memories ----------
+
+  saveMemories(tripId: string, memories: Memories): void {
+    this.trip(tripId)
+    refuse(memoryProblems(memories))
+    this.savePiece('memories', tripId, memories)
+  }
+
+  /** Deletes photos that no trip uses anymore. Taking one off a trip leaves its file, so that can be undone until the next start. */
+  sweepPhotos(): void {
+    const used = new Set(this.all<{ data: string }>('SELECT data FROM memories').flatMap((r) => (JSON.parse(r.data) as Memories).places.flatMap((p): Photo[] => p.photos)))
+    for (const file of readdirSync(join(this.folder, 'photos'))) if (!used.has('file:' + file)) rmSync(join(this.folder, 'photos', file), { force: true })
   }
 
   // ---------- comparing stays ----------
@@ -441,7 +542,7 @@ export class Store {
   addOption(stopId: string, fields: Partial<ItemFields>): Item {
     const { planId, place, startDate, endDate } = this.stop(stopId)
     const { tripId } = this.plans().find((p) => p.id === planId)!
-    const full = settle({ ...BLANK_ITEM, ...fields, kind: 'stay', booked: false, place, startDate, endDate })
+    const full = settle({ ...blankItem('stay'), ...fields, kind: 'stay', booked: false, place, startDate, endDate })
     refuse(itemProblems(full))
     const now = new Date().toISOString()
     const id = randomUUID()
@@ -540,6 +641,10 @@ export class Store {
          AND NOT EXISTS (SELECT 1 FROM spots WHERE spots.tripId = trips.id AND spots.deletedAt IS NULL)`
       ).run(now, id)
       this.db.prepare('DELETE FROM proposals WHERE batchId = ?').run(id)
+      for (const [tripId, t] of Object.entries(this.pieces<Transport>('transport'))) {
+        const goes = (r: Transport['rentals'][number], offer: { id: string; batchId: string | null }): boolean => offer.batchId === id && r.pickedId !== offer.id
+        if (t.rentals.some((r) => r.offers.some((o) => goes(r, o)))) this.savePiece('transport', tripId, { ...t, rentals: t.rentals.map((r) => ({ ...r, offers: r.offers.filter((o) => !goes(r, o)) })) })
+      }
       this.update('batches', id, { undone: 1 })
       const left = (table: string): number =>
         this.all<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE batchId = ? AND deletedAt IS NULL`, id)[0]!.n

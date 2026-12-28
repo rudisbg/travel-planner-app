@@ -123,18 +123,38 @@ function Zoom() {
   )
 }
 
-/** Keeps its children at one point of the map. */
-export function Mark({ at, anchor = 'center', front = false, children }: { at: Point; anchor?: PositionAnchor; front?: boolean; children: ReactNode }) {
+/** Keeps its children at one point of the map. With "onDrop" they can be dragged to another one. */
+export function Mark({ at, anchor = 'center', front = false, onDrop, children }: {
+  at: Point; anchor?: PositionAnchor; front?: boolean; onDrop?: (at: Point) => void; children: ReactNode
+}) {
   const { map, engine } = useDrawn()
   const [element] = useState(() => {
     const made = document.createElement('div')
     made.className = 'mark'
     return made
   })
+  const drop = useRef(onDrop)
+  drop.current = onDrop
+  const draggable = onDrop !== undefined
   useLayoutEffect(() => {
-    const marker = new engine.Marker({ element, anchor }).setLngLat([at.lon, at.lat]).addTo(map)
-    return () => { marker.remove() }
-  }, [map, engine, element, anchor, at.lon, at.lat])
+    const marker = new engine.Marker({ element, anchor, draggable }).setLngLat([at.lon, at.lat]).addTo(map)
+    let dragged = false
+    marker.on('dragstart', () => { dragged = true })
+    marker.on('dragend', () => {
+      const { lng, lat } = marker.getLngLat().wrap()
+      drop.current?.({ lat, lon: lng })
+    })
+    // Letting go of a mark is not a click on it.
+    const press = (): void => { dragged = false }
+    const click = (e: MouseEvent): void => { if (dragged) e.stopPropagation() }
+    element.addEventListener('pointerdown', press, true)
+    element.addEventListener('click', click, true)
+    return () => {
+      element.removeEventListener('pointerdown', press, true)
+      element.removeEventListener('click', click, true)
+      marker.remove()
+    }
+  }, [map, engine, element, anchor, draggable, at.lon, at.lat])
   useLayoutEffect(() => { element.style.zIndex = front ? '3' : '' }, [element, front])
   return createPortal(children, element)
 }
@@ -142,7 +162,7 @@ export function Mark({ at, anchor = 'center', front = false, children }: { at: P
 export interface Line { points: [lon: number, lat: number][]; dashed?: boolean }
 
 /** Draws lines on the map, under the marks. Dashed ones are drawn with gaps. */
-export function Lines({ id, lines, color, width }: { id: string; lines: Line[]; color: string; width: number }) {
+export function Lines({ id, lines, color, width, opacity = 1 }: { id: string; lines: Line[]; color: string; width: number; opacity?: number }) {
   const map = useMap()
   const data = JSON.stringify({
     type: 'FeatureCollection',
@@ -151,7 +171,7 @@ export function Lines({ id, lines, color, width }: { id: string; lines: Line[]; 
   useEffect(() => {
     const layer = (dashed: boolean): AddLayerObject => ({
       id: id + (dashed ? '-dashed' : ''), type: 'line', source: id, filter: ['==', ['get', 'dashed'], dashed], layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': color, 'line-width': width, ...(dashed ? { 'line-dasharray': [1.6, 2.4] } : {}) }
+      paint: { 'line-color': color, 'line-width': width, 'line-opacity': opacity, ...(dashed ? { 'line-dasharray': [1.6, 2.4] } : {}) }
     })
     map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
     map.addLayer(layer(false))
@@ -162,7 +182,7 @@ export function Lines({ id, lines, color, width }: { id: string; lines: Line[]; 
       for (const l of [id, id + '-dashed']) if (map.getLayer(l)) map.removeLayer(l)
       map.removeSource(id)
     }
-  }, [map, id, color, width])
-  useEffect(() => { map.getSource<GeoJSONSource>(id)?.setData(JSON.parse(data)) }, [map, id, data, color, width])
+  }, [map, id, color, width, opacity])
+  useEffect(() => { map.getSource<GeoJSONSource>(id)?.setData(JSON.parse(data)) }, [map, id, data, color, width, opacity])
   return null
 }

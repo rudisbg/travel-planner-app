@@ -1,5 +1,8 @@
 import type { Point, SpotFields } from './spots'
-import type { FoundPlace, ItemFields, Removable, Result, Settings, Snapshot, StopFields, Trail, TripFields, UpdateState, ZoneGuess } from './types'
+import type { Transport } from './transport'
+import type {
+  FoundPlace, ItemFields, Memories, MovedPlace, Path, PathMode, Photo, Removable, Result, Settings, Snapshot, StopFields, Trail, TripFields, UpdateState, ZoneGuess
+} from './types'
 
 /** Everything the screens can ask the app to do. Each change is followed by a fresh snapshot. */
 export interface Actions {
@@ -34,8 +37,26 @@ export interface Actions {
   setPlace(tripId: string, name: string, at: Point): void
   /** Looks up where these places are and remembers it. Returns the ones it could not find. */
   findPlaces(tripId: string, names: string[]): Promise<string[]>
+  /** Looks once more at places that an older version put on the map, and moves the ones that are not where their town is. */
+  recheckPlaces(tripId: string): Promise<MovedPlace[]>
+  /** How a way lies on the map. Null when there is none. Fails without internet. */
+  findPath(mode: PathMode, from: Point, to: Point): Promise<Path | null>
+  /** Suggestions for a place to stay, while somebody is typing it. */
+  suggestTowns(query: string, near: Point | null): Promise<FoundPlace[]>
   searchPlaces(query: string, near: Point | null): Promise<FoundPlace[]>
   guessZone(name: string, destinations: string): Promise<ZoneGuess | null>
+  saveTransport(tripId: string, transport: Transport): void
+  /** Puts a part of the way or a rental car in the calendar as booked. */
+  bookTransport(tripId: string, id: string, fields: Partial<ItemFields>): string
+  unbookTransport(tripId: string, id: string): void
+  saveMemories(tripId: string, memories: Memories): void
+  /** Keeps a favourite photo in the app. */
+  addPhoto(jpeg: Uint8Array): Photo
+  /** Asks for the folder with all photos of a trip. Null when the person cancelled. */
+  choosePhotoFolder(tripId: string): Promise<string | null>
+  /** How many photos are in that folder. Null when it can't be found. */
+  countPhotos(tripId: string): number | null
+  openPhotoFolder(tripId: string): Promise<void>
   /** Returns the name of the saved file, or null when the person cancelled. */
   exportMap(tripId: string): Promise<string | null>
   openGoogleMyMaps(): Promise<void>

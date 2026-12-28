@@ -1,6 +1,7 @@
 import { daysBetween } from './dates'
-import { EUROS, inCurrency, roundMoney, type Exchange } from './money'
-import type { Item, ItemFields, Kind, Trip } from './types'
+import { EUROS, convert, inCurrency, roundMoney, type Exchange } from './money'
+import type { Extra } from './transport'
+import { SHARED_KINDS, type Item, type ItemFields, type Kind, type Trip } from './types'
 
 /** What a stay costs, worked out for the whole group. */
 export interface StayCost {
@@ -41,19 +42,19 @@ export function stayCost(entered: Priced, tripPeople: number, ex: Exchange = EUR
   }
 }
 
-/** What one person pays. Prices in the calendar are entered per person, so only a stay is divided. */
+/** What one person pays. A stay and anything else priced for the group are divided. */
 export function personCost(item: Priced, tripPeople: number, ex: Exchange = EUROS): { amount: number; currency: string } | null {
   if (item.price === null) return null
   const stay = stayCost(item, tripPeople, ex)
   if (stay) return { amount: stay.perPerson, currency: stay.currency }
   const { price, currency } = inCurrency(item, ex)
-  return { amount: roundMoney(price!, currency), currency }
+  return { amount: roundMoney(item.basis === 'total' && SHARED_KINDS.includes(item.kind) ? price! / tripPeople : price!, currency), currency }
 }
 
 export type Category = 'Stays' | 'Car rental' | 'Flights' | 'Other transport' | 'Activities' | 'Food' | 'Other'
 const CATEGORY: Record<Kind, Category> = {
   stay: 'Stays', car: 'Car rental', flight: 'Flights', train: 'Other transport', bus: 'Other transport',
-  ferry: 'Other transport', drive: 'Other transport', activity: 'Activities', concert: 'Activities',
+  ferry: 'Other transport', drive: 'Other transport', transfer: 'Other transport', activity: 'Activities', concert: 'Activities',
   hike: 'Activities', food: 'Food', other: 'Other'
 }
 const ORDER: Category[] = ['Stays', 'Car rental', 'Flights', 'Other transport', 'Activities', 'Food', 'Other']
@@ -70,7 +71,7 @@ export interface CostSummary {
   unknown: number
 }
 
-export function summarise(trip: Pick<Trip, 'people'>, items: Item[], ex: Exchange = EUROS): CostSummary {
+export function summarise(trip: Pick<Trip, 'people'>, items: Item[], ex: Exchange = EUROS, extras: Extra[] = []): CostSummary {
   const rows = new Map<Category, number>()
   const round = (n: number): number => roundMoney(n, ex.currency)
   let perPerson = 0, planned = 0, staysTotal = 0, unknown = 0
@@ -89,6 +90,13 @@ export function summarise(trip: Pick<Trip, 'people'>, items: Item[], ex: Exchang
     perPerson += each
     staysTotal += stayCost(item, trip.people, ex)?.total ?? 0
     rows.set(CATEGORY[item.kind], (rows.get(CATEGORY[item.kind]) ?? 0) + each)
+  }
+  // City tickets and the like cost money without being in the calendar.
+  for (const { perPerson: price, currency } of extras) {
+    const each = convert(price, currency, ex.currency, ex.rates)
+    if (each === null) { unknown++; continue }
+    perPerson += each
+    rows.set('Other transport', (rows.get('Other transport') ?? 0) + each)
   }
   return {
     rows: ORDER.filter((c) => rows.has(c)).map((category) => ({ category, perPerson: round(rows.get(category)!) })),

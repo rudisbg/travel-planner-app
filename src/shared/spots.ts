@@ -54,15 +54,13 @@ export interface RouteStop extends Point {
   name: string
   /** Every night there has a booked stay. */
   booked: boolean
-  /** Something brings you here from the place before. */
-  reached: boolean
 }
 
 /** The places of a trip that are on the map, in the order you visit them. */
 export function routeOf(list: Stretch[], places: PlaceAt[]): RouteStop[] {
   return list.flatMap((s) => {
     const at = places.find((p) => sameName(p.name, s.name))
-    return at ? [{ name: s.name, lat: at.lat, lon: at.lon, booked: s.sleeps.every((b) => b.sleep.state === 'booked'), reached: s.noWayFrom === null }] : []
+    return at ? [{ name: s.name, lat: at.lat, lon: at.lon, booked: s.sleeps.every((b) => b.sleep.state === 'booked') }] : []
   })
 }
 

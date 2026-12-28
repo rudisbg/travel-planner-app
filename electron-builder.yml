@@ -12,7 +12,7 @@ extraFiles:
     to: licenses
 win:
   target: nsis
-  icon: build/icon.png
+  icon: build/icon.ico
 nsis:
   oneClick: true
   perMachine: false

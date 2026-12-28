@@ -1,24 +1,27 @@
 import type { DateFormat } from './dates'
 import type { Rates } from './money'
-import type { SpotFields, SpotType } from './spots'
+import type { Point, SpotFields, SpotType } from './spots'
+import type { Transport } from './transport'
 
 export const KINDS = [
-  'flight', 'train', 'bus', 'ferry', 'car', 'drive', 'stay',
+  'flight', 'train', 'bus', 'ferry', 'car', 'drive', 'transfer', 'stay',
   'activity', 'concert', 'hike', 'food', 'other'
 ] as const
 export type Kind = (typeof KINDS)[number]
 
 export const KIND_LABEL: Record<Kind, string> = {
-  flight: 'Flight', train: 'Train', bus: 'Bus', ferry: 'Ferry', car: 'Car rental', drive: 'Drive',
+  flight: 'Flight', train: 'Train', bus: 'Bus', ferry: 'Ferry', car: 'Car rental', drive: 'Drive', transfer: 'Other transport',
   stay: 'Stay', activity: 'Activity', concert: 'Concert', hike: 'Hike', food: 'Food', other: 'Other'
 }
 
 /** Kinds that go from one place to another and can land in another time zone. */
-export const TRAVEL_KINDS: readonly Kind[] = ['flight', 'train', 'bus', 'ferry', 'drive']
+export const TRAVEL_KINDS: readonly Kind[] = ['flight', 'train', 'bus', 'ferry', 'drive', 'transfer']
+/** Kinds with one price for the whole group, when that is how they are sold. */
+export const SHARED_KINDS: readonly Kind[] = [...TRAVEL_KINDS, 'car']
 
 /**
- * What the entered price covers. Only a stay is shared by the group, so only a
- * stay has a choice. Everything else is always priced per person.
+ * What the entered price covers. A stay, a car and a group ticket are shared by the group. Everything else is always
+ * priced per person.
  */
 export const BASES = ['total', 'person', 'night'] as const
 export type Basis = (typeof BASES)[number]
@@ -156,6 +159,8 @@ export interface FoundPlace {
   /** What it is, when the map says so. */
   type: SpotType | null
   kind: string | null
+  /** "town", "village" and so on, for a place where people live. */
+  town: string | null
 }
 
 export interface ZoneGuess {
@@ -174,6 +179,46 @@ export interface PlaceAt {
   lat: number
   lon: number
 }
+
+/** The ways that a line on the map can follow. A plane goes straight. */
+export const PATH_MODES = ['road', 'bike', 'foot', 'rail', 'water'] as const
+export type PathMode = (typeof PATH_MODES)[number]
+
+/** The way between two places, as it lies on the map. */
+export interface Path {
+  points: [lon: number, lat: number][]
+  meters: number
+  /** Null when nobody said how long it takes. */
+  minutes: number | null
+}
+
+/** A photo of the app ("preset:<name>") or one of the person's own ("file:<name>"). */
+export type Photo = string
+
+/** What somebody wants to remember of one place. */
+export interface PlaceMemory {
+  name: string
+  /** One to five stars. 0 is not rated. */
+  rating: number
+  story: string
+  photos: Photo[]
+  /** The photo that is shown first and largest. */
+  main: Photo | null
+}
+
+/** What is written down after a trip. */
+export interface Memories {
+  who: string
+  /** One on each line. */
+  best: string
+  next: string
+  /** Where all the photos are on this computer. The app only keeps the favourites. */
+  folder: string | null
+  places: PlaceMemory[]
+}
+
+/** A place on the map that moved to the town of its name. */
+export interface MovedPlace { name: string; from: Point }
 
 /** What can be brought back after it was removed. */
 export type Removable = 'trip' | 'item' | 'plan' | 'stop' | 'spot'
@@ -223,6 +268,9 @@ export interface Snapshot {
   plans: Plan[]
   spots: Spot[]
   places: PlaceAt[]
+  /** By trip. A trip without any of it is left out. */
+  transport: Record<string, Transport>
+  memories: Record<string, Memories>
   batches: Batch[]
   proposals: Proposal[]
   settings: Settings

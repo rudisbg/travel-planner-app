@@ -87,9 +87,9 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
         </section>
       )}
 
-      <section className="card" ref={details} aria-label="Details">
-        {current ? <Details trip={trip} item={current} /> : <p>{items.length ? 'Pick something on the calendar to see its details.' : 'Nothing here yet. Add your first booking with one sentence above.'}</p>}
-      </section>
+      {(current || !items.length) && <section className="card" ref={details} aria-label="Details">
+        {current ? <Details trip={trip} item={current} /> : <p>Nothing here yet. Add your first booking with one sentence above.</p>}
+      </section>}
     </div>
   )
 }
@@ -194,12 +194,12 @@ function Details({ trip, item }: { trip: Trip; item: Item }) {
           <span className={'tag' + (item.booked ? ' booked' : '')}>{item.booked ? 'Booked' : 'Planned'}</span>
           {item.source === 'ai' && <span className="tag ai">Added by AI</span>}
         </div>
-        <p className="info">{item.info || <span className="soft">No instructions yet.</span>}</p>
+        {item.info && <p className="info">{item.info}</p>}
       </div>
       <dl className="facts-list">
-        <dt>Place</dt><dd>{[item.place, item.endPlace].filter(Boolean).join(' to ') || 'Not set'}</dd>
-        <dt>Reference</dt><dd>{item.reference || 'None'}</dd>
-        <dt>Price</dt><dd className="num">{cost ? <>{cost.total}{cost.rest.map((r) => <small key={r}>{r}</small>)}</> : 'Not set'}</dd>
+        {(item.place || item.endPlace) && <><dt>Place</dt><dd>{[item.place, item.endPlace].filter(Boolean).join(' to ')}</dd></>}
+        {item.reference && <><dt>Reference</dt><dd>{item.reference}</dd></>}
+        {cost && <><dt>Price</dt><dd className="num">{cost.total}{cost.rest.map((r) => <small key={r}>{r}</small>)}</dd></>}
         {item.link && <><dt>Link</dt><dd><button className="link-button" onClick={() => void act('openLink', item.link)}>Open {hostOf(item.link)}</button></dd></>}
         <dt>Ticket</dt>
         <dd>

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, extname, join, normalize, sep } from 'node:path'
@@ -10,8 +10,8 @@ import { toCalendarFile } from '../shared/ics'
 import { toMapFile } from '../shared/kml'
 import { CURRENCIES } from '../shared/money'
 import { stretches } from '../shared/places'
-import { routeOf, sameName } from '../shared/spots'
-import type { Result } from '../shared/types'
+import { metersBetween, routeOf, sameName } from '../shared/spots'
+import { PATH_MODES, type MovedPlace, type Result } from '../shared/types'
 import { isWebLink } from '../shared/validate'
 import { AiFolder } from './aifolder'
 import { backUp, restoreBackup } from './backup'
@@ -19,10 +19,14 @@ import { Geo } from './geo'
 import { fetchRates, ratesAreOld } from './rates'
 import { Store } from './store'
 import { Updater } from './updater'
+import { findTrackAside } from './tracks-thread'
+import { Ways } from './ways'
 import { UserError } from './user-error'
 
 const GOOGLE_IMPORT = 'https://calendar.google.com/calendar/u/0/r/settings/export'
 const GOOGLE_MY_MAPS = 'https://www.google.com/maps/d/'
+/** Photos in a folder of the person's own. */
+const PHOTO = /\.(jpe?g|png|heic|heif|webp|tiff?|dng|cr2|cr3|nef|arw|raf|orf|rw2)$/i
 const COVER_FILE = /^[0-9a-f-]{36}\.jpg$/
 
 if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'Travel planner dev'))
@@ -32,6 +36,7 @@ let win: BrowserWindow | null = null
 let store: Store
 let ai: AiFolder | null = null
 const geo = new Geo((url, init) => net.fetch(url, init))
+const ways = new Ways((url, init) => net.fetch(url, init), () => store, findTrackAside)
 const updater = new Updater((state) => win?.webContents.send('update', state))
 
 // The screens get an address of their own, because the map can't load its parts from a page opened as a plain file.
@@ -82,11 +87,40 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
       // The person can have put it on the map, or removed the trip, while the search was busy.
       const still = store.trips().some((t) => t.id === tripId) && !store.places().some((p) => p.tripId === tripId && sameName(p.name, name))
       if (!at) lost.push(name)
-      else if (still) { store.setPlace(tripId, name, at); found = true }
+      else if (still) { store.setPlace(tripId, name, at, 'found'); found = true }
     }
     if (found) changed()
     return lost
   },
+  recheckPlaces: async (tripId) => {
+    const moved: MovedPlace[] = []
+    for (const old of store.oldPlaces(tripId)) {
+      const trip = store.trips().find((t) => t.id === tripId)
+      if (!trip) break
+      const others = store.places().filter((p) => p.tripId === tripId && p.name !== old.name)
+      let at
+      try {
+        at = await geo.locate(old.name, trip.timeZone, [old, ...others])
+      } catch {
+        // Without internet this waits for the next time.
+        break
+      }
+      // Further away it is another place with the same name, or somebody put the pin there on purpose.
+      const off = at ? metersBetween(at, old) : 0
+      if (!store.oldPlaces(tripId).some((p) => p.name === old.name)) continue
+      if (at && off > 2_000 && off < 60_000) {
+        store.setPlace(tripId, old.name, at, 'found')
+        moved.push({ name: old.name, from: { lat: old.lat, lon: old.lon } })
+      } else store.checkedPlace(tripId, old.name)
+    }
+    if (moved.length) changed()
+    return moved
+  },
+  findPath: (mode, from, to) => {
+    if (!PATH_MODES.includes(mode)) throw new Error('Unknown way to travel: ' + mode)
+    return ways.find(mode, from, to)
+  },
+  suggestTowns: (query, near) => geo.suggestTowns(query, near),
   searchPlaces: (query, near) => geo.search(query, near),
   guessZone: (name, destinations) => geo.guessZone(name, destinations),
   exportMap: async (tripId) => {
@@ -100,6 +134,36 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
     writeFileSync(path, file)
     return basename(path)
   },
+  saveTransport: (tripId, transport) => store.saveTransport(tripId, transport),
+  bookTransport: (tripId, id, fields) => store.bookTransport(tripId, id, fields),
+  unbookTransport: (tripId, id) => store.unbookTransport(tripId, id),
+
+  saveMemories: (tripId, memories) => store.saveMemories(tripId, memories),
+  addPhoto: (jpeg) => {
+    const name = randomUUID() + '.jpg'
+    writeFileSync(join(store.folder, 'photos', name), jpeg)
+    return 'file:' + name
+  },
+  choosePhotoFolder: async (tripId) => {
+    const { filePaths } = await dialog.showOpenDialog(win!, {
+      title: 'Choose the folder with the photos of this trip', buttonLabel: 'Use this folder',
+      defaultPath: photoFolder(tripId) ?? app.getPath('pictures'), properties: ['openDirectory']
+    })
+    return filePaths[0] ?? null
+  },
+  countPhotos: (tripId) => {
+    const folder = photoFolder(tripId)
+    try {
+      return folder ? readdirSync(folder, { recursive: true }).filter((name) => PHOTO.test(String(name))).length : null
+    } catch {
+      return null
+    }
+  },
+  openPhotoFolder: async (tripId) => {
+    const folder = photoFolder(tripId)
+    if (!folder || (await shell.openPath(folder))) throw new UserError('That folder is not there anymore. Choose it again under Memories.')
+  },
+
   openGoogleMyMaps: () => shell.openExternal(GOOGLE_MY_MAPS),
 
   attachTickets: async (itemId) => {
@@ -201,8 +265,10 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   installUpdate: () => updater.install()
 }
 
-const QUIET = new Set<string>(['load', 'version', 'findPlaces', 'searchPlaces', 'guessZone', 'exportMap', 'openGoogleMyMaps', 'refreshRates', 'openTicket', 'openLink', 'openGoogleImport', 'openDataFolder', 'openAiFolder', 'exportCalendar',
+const QUIET = new Set<string>(['load', 'version', 'findPlaces', 'recheckPlaces', 'findPath', 'suggestTowns', 'addPhoto', 'choosePhotoFolder', 'countPhotos', 'openPhotoFolder', 'searchPlaces', 'guessZone', 'exportMap', 'openGoogleMyMaps', 'refreshRates', 'openTicket', 'openLink', 'openGoogleImport', 'openDataFolder', 'openAiFolder', 'exportCalendar',
   'updateState', 'checkForUpdate', 'installUpdate'])
+
+const photoFolder = (tripId: string): string | null => store.snapshot().memories[tripId]?.folder ?? null
 
 /** Gives the chosen path, or an empty text when the person cancelled. */
 async function askWhereToSave(name: string, title: string, kind: string, extension: string): Promise<string> {
@@ -307,14 +373,16 @@ else {
       }
     })
     protocol.handle('cover', (request) => {
-      const name = basename(new URL(request.url).pathname)
+      const { host, pathname } = new URL(request.url)
+      const name = basename(pathname)
       if (!COVER_FILE.test(name)) return new Response(null, { status: 404 })
-      return net.fetch(pathToFileURL(join(store.folder, 'covers', name)).href)
+      return net.fetch(pathToFileURL(join(store.folder, host === 'memories' ? 'photos' : 'covers', name)).href)
     })
     const folder = join(app.getPath('userData'), 'data')
     try {
       mkdirSync(folder, { recursive: true })
       store = new Store(folder)
+      store.sweepPhotos()
     } catch (error) {
       dialog.showErrorBox('Travel planner could not open your trips', `${(error as Error).message}\n\nYour data is in:\n${folder}`)
       app.quit()

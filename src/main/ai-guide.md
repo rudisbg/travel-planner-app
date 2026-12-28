@@ -33,7 +33,10 @@ If no result appears, the app is closed. The person needs to open it.
       "startDate": "2027-10-08", "endDate": "2027-10-11", "price": 420, "basis": "total", "rating": "8.9 / 10", "link": "https://example.com/apartment" },
     { "type": "item", "trip": "Weekend in Porto", "kind": "food", "title": "Try the fish market", "info": "An idea without a day yet." },
     { "type": "spot", "trip": "Weekend in Porto", "name": "Garden viewpoint", "category": "nature", "kind": "Viewpoint",
-      "lat": 41.1469, "lon": -8.6236, "note": "Best at sunset." }
+      "lat": 41.1469, "lon": -8.6236, "note": "Best at sunset." },
+    { "type": "rentalCar", "trip": "Weekend in Porto", "company": "Example Cars", "size": "Compact", "seats": 5, "automatic": false,
+      "price": 34, "per": "day", "partial": 7, "full": 15, "risk": { "none": 1100, "partial": 400, "full": 0 }, "deposit": 800,
+      "abroad": true, "where": "Spain", "distance": "No km limit", "note": "Needs a credit card in the driver's name." }
   ],
   "change": [
     { "id": "the id from the trip file", "set": { "startTime": "10:30" } }
@@ -55,9 +58,17 @@ the person can undo them. Changes and removals wait until the person approves th
 - To compare ways to split the nights, use plans. `"plan": "A"` is the first one. The next free letter starts a new
   plan, so 5 nights in one place can be plan A, and 3 nights and 2 nights can be plan B.
 - An empty new plan starts with every night free, also when a stay is already booked in another plan.
-- Only a stay is priced for the group: say with `basis` what the price covers. **Every other price is for one
-  person.** If you found a price for the whole group, divide it first.
+- Say with `basis` what the price of a stay covers. A car or a ticket for the whole group takes `"basis": "total"`, and
+  the app divides it. **Every other price is for one person.** If you found a price for the whole group, divide it first.
 - Give each price in the currency you found it in, and say which one in `currency`. The app converts it.
+
+## Getting around
+
+`gettingAround` in the trip's file lists every part of the way: on the way there, between the places and on the way home.
+`state` says whether it still needs transport or a booking.
+
+- A ticket that is booked is an item, such as a `train` with `"booked": true`, `place` and `endPlace`. The app finds the part it belongs to.
+- Rental cars are compared like stays. Add each one you find with `"type": "rentalCar"`. The person picks one in the app's Transport tab.
 
 ## Trip fields
 
@@ -74,15 +85,15 @@ the person can undo them. Changes and removals wait until the person approves th
 | Field | Meaning |
 | --- | --- |
 | `trip` | Needed. The trip's name or id. |
-| `kind` | Needed. `flight`, `train`, `bus`, `ferry`, `car` (rental), `drive`, `stay`, `activity`, `concert`, `hike`, `food` or `other`. |
+| `kind` | Needed. `flight`, `train`, `bus`, `ferry`, `car` (rental), `drive`, `transfer` (any other way to travel), `stay`, `activity`, `concert`, `hike`, `food` or `other`. |
 | `title` | Needed. |
 | `booked` | `true` only when it is really paid for or reserved. Ideas are `false`, which is what you get if you leave it out. |
 | `startDate`, `startTime`, `endDate`, `endTime` | `YYYY-MM-DD` and 24-hour `HH:MM`. They must fall inside the trip. Leave them out for an idea without a day. A stay's `endDate` is the day of leaving. |
 | `startZone`, `endZone` | Only when they differ from the trip's time zone, such as a flight's departure. |
 | `place`, `endPlace` | Where it is, or where it goes from and to. |
-| `price` | A number. For one person, except for a stay. |
+| `price` | A number. For one person, unless `basis` says something else. |
 | `currency` | The currency of `price` and `deposit`, such as `JPY`. Euros when left out. |
-| `basis` | Stays only. What `price` covers: `total` (the whole stay for everyone), `person` (the whole stay for one person) or `night` (one night for everyone). Give the price as you found it. The app works out the rest. |
+| `basis` | For a car or a ticket: `person` or `total` (for the whole group). `person` when left out. For a stay, what `price` covers: `total` (the whole stay for everyone), `person` (the whole stay for one person) or `night` (one night for everyone). Give the price as you found it. The app works out the rest. |
 | `people` | Stays only, and only when fewer or more people share it than are on the trip. |
 | `plan` | Stays that are not booked only. The letter of the plan it belongs to. Plan A when left out. |
 | `rating` | Stays only, as text, such as `8.9 / 10`. For a campsite say where the car goes, for a hut how to get there. |
@@ -91,6 +102,19 @@ the person can undo them. Changes and removals wait until the person approves th
 | `info` | Opening hours, how to get there, what to bring. |
 | `link` | A web address starting with `https://`. |
 | `reference` | A booking reference. |
+
+## Rental car fields
+
+| Field | Meaning |
+| --- | --- |
+| `trip`, `company` | Needed. |
+| `size`, `seats`, `automatic` | `Small`, `Compact`, `Estate`, `SUV`, `Van` or `Camper`. A number. `true` or `false`. |
+| `price`, `per`, `currency` | The price for the whole car without insurance, `day` or `total`, and the currency. |
+| `partial`, `full` | What partial and full insurance add to that price, per day or in total like the price. |
+| `risk` | What the driver pays at most when the car gets damaged, with `none`, `partial` and `full` insurance. Use `null` for what you don't know. |
+| `deposit` | How much is held as a deposit. |
+| `abroad`, `where` | Whether it may be driven to other countries, and which ones. Leave `abroad` out when the rules don't say. |
+| `distance`, `note`, `link` | The limit on kilometers, rules about cards and drivers, and a web address starting with `https://`. |
 
 ## Spot fields
 

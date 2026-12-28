@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { DATE_FORMATS, dateStyle, fullDay } from '../../../shared/dates'
 import type { UpdateState } from '../../../shared/types'
-import { useApp } from '../app-context'
+import { firstTab, useApp } from '../app-context'
 import { Bar } from '../parts/Bar'
 import { Choices, CurrencySelect } from '../parts/controls'
 import { NOTES, NotesList } from '../parts/PatchNotes'
@@ -64,7 +64,7 @@ export function SettingsPage() {
       <section className="card">
         <div className="setting"><div className="what"><b>Text size</b></div>
           <Choices label="Text size" options={[[100, 'Normal'], [115, 'Larger'], [130, 'Largest']]} value={s.textSize} onPick={(textSize) => void act('changeSettings', { textSize })} /></div>
-        <div className="setting"><div className="what"><b>Stronger contrast</b>Darker text and a plain background.</div>
+        <div className="setting"><div className="what"><b>Stronger contrast</b></div>
           <Choices label="Stronger contrast" options={YES_NO} value={s.strongContrast ? 'yes' : 'no'} onPick={(v) => void act('changeSettings', { strongContrast: v === 'yes' })} /></div>
       </section>
 
@@ -74,13 +74,13 @@ export function SettingsPage() {
           <Choices label="Dates" options={DATE_FORMATS.map((f) => [f, f] as const)} value={s.dateFormat} onPick={(dateFormat) => void act('changeSettings', { dateFormat })} /></div>
         <div className="setting"><div className="what"><b>Time</b></div>
           <Choices label="Time" options={[['24', '20:00'], ['12', '8:00 pm']]} value={s.time24 ? '24' : '12'} onPick={(v) => void act('changeSettings', { time24: v === '24' })} /></div>
-        <div className="setting"><div className="what"><b>Distance</b>Used on the map, for trails and heights too.</div>
+        <div className="setting"><div className="what"><b>Distance</b></div>
           <Choices label="Distance" options={[['km', 'Kilometers'], ['miles', 'Miles']]} value={s.distance} onPick={(distance) => void act('changeSettings', { distance })} /></div>
-        <div className="setting"><div className="what"><b>Temperature</b>Nothing in the app shows a temperature yet. Your choice is kept for when it does.</div>
+        <div className="setting"><div className="what"><b>Temperature</b></div>
           <Choices label="Temperature" options={[['celsius', 'Celsius'], ['fahrenheit', 'Fahrenheit']]} value={s.temperature} onPick={(temperature) => void act('changeSettings', { temperature })} /></div>
-        <div className="setting"><div className="what"><label htmlFor="currency"><b>Currency</b></label>Every price is shown in this one. What you typed in is kept as it was.</div>
+        <div className="setting"><div className="what"><label htmlFor="currency"><b>Currency</b></label></div>
           <CurrencySelect id="currency" value={s.currency} onChange={(currency) => void act('changeSettings', { currency })} /></div>
-        <div className="setting"><div className="what"><b>Exchange rates</b>{s.rates ? `From ${fullDay(s.rates.day)}, published by central banks. The app gets new ones twice a day.` : 'Not here yet. The app gets them as soon as it can reach the internet.'}</div>
+        <div className="setting"><div className="what"><b>Exchange rates</b>{s.rates ? `From ${fullDay(s.rates.day)}` : 'Not here yet. The app gets them as soon as it can reach the internet.'}</div>
           <button className="plain-button" disabled={fetching} onClick={() => void newRates()}>Get the newest</button></div>
       </section>
 
@@ -126,12 +126,11 @@ export function SettingsPage() {
 
       <Heading>Sample trips</Heading>
       <section className="card">
-        <p>Invented trips for trying things out next to your own. Remove one under Edit trip.</p>
         {samples.map(({ sample, trip }) => (
           <div className="setting" key={sample.trip.name}>
             <div className="what"><b>{sample.trip.name.replace(' (sample)', '')}</b>{sample.about}</div>
             {trip
-              ? <button className="plain-button" aria-label={`Open ${trip.name}`} onClick={() => go({ at: 'trip', id: trip.id, tab: 'overview' })}>Open</button>
+              ? <button className="plain-button" aria-label={`Open ${trip.name}`} onClick={() => go({ at: 'trip', id: trip.id, tab: firstTab(trip) })}>Open</button>
               : <button className="plain-button" disabled={adding} aria-label={`Add ${sample.trip.name}`} onClick={() => void addSamples([sample])}>Add</button>}
           </div>
         ))}
@@ -146,7 +145,7 @@ export function SettingsPage() {
             : update.step !== 'off' && <button className="plain-button" disabled={update.step === 'checking' || update.step === 'downloading'} onClick={() => void act('checkForUpdate')}>Check for a new version</button>}
         </div>
         {NOTES.map((n) => <details key={n.version} className="setting"><summary>What was new in {n.version}</summary><NotesList notes={n} /></details>)}
-        <p className="soft">Cover photos from the Ubuntu wallpapers, cropped. CC BY-SA 4.0: hills by arman1992, fjord by madsrh, green lake by Uday Nakade, Mount Fuji by João Amaral, river houses by Keanu Kerr, larches by mendhak. CC BY 2.0: canyon by Rihards Vilks, poppies by Γιωργος Αργυροπουλος. Lettering: National Park, SIL Open Font License. Map: OpenFreeMap, © OpenMapTiles, data from © OpenStreetMap contributors. Heights: Terrain Tiles on AWS. Place search: Photon by komoot. Cities: GeoNames, CC BY 4.0. Exchange rates: Frankfurter, from central banks.</p>
+        <p className="soft">Cover photos from the Ubuntu wallpapers, cropped. CC BY-SA 4.0: hills by arman1992, fjord by madsrh, green lake by Uday Nakade, Mount Fuji by João Amaral, river houses by Keanu Kerr, larches by mendhak. CC BY 2.0: canyon by Rihards Vilks, poppies by Γιωργος Αργυροπουλος. Lettering: National Park, SIL Open Font License. Map and routes: OpenFreeMap, © OpenMapTiles, data from © OpenStreetMap contributors. Heights: Terrain Tiles on AWS. Place search: Photon by komoot. Cities: GeoNames, CC BY 4.0. Exchange rates: Frankfurter, from central banks.</p>
       </section>
     </main>
   </>

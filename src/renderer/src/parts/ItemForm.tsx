@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { KINDS, KIND_LABEL, TRAVEL_KINDS, type Item, type ItemFields, type Kind, type Trip } from '../../../shared/types'
-import { BLANK_ITEM, ITEM_CHECKS, itemProblems, pick, settle } from '../../../shared/validate'
+import { KINDS, KIND_LABEL, SHARED_KINDS, TRAVEL_KINDS, type Basis, type Item, type ItemFields, type Kind, type Trip } from '../../../shared/types'
+import { ITEM_CHECKS, blankItem, itemProblems, pick, settle } from '../../../shared/validate'
 import { useApp } from '../app-context'
 import { Choices, CurrencySelect, DateField, Dialog, Field, ZoneSelect, toNumber } from './controls'
 
@@ -11,7 +11,7 @@ export function ItemForm({ trip, item, start, onClose, onAdded }: {
   trip: Trip; item: Item | null; start?: Partial<ItemFields>; onClose: () => void; onAdded: (id: string) => void
 }) {
   const { act, say, removeItem, data } = useApp()
-  const first: ItemFields = item ? (pick(item, ITEM_CHECKS) as unknown as ItemFields) : { ...BLANK_ITEM, currency: data.settings.currency, ...start }
+  const first: ItemFields = item ? (pick(item, ITEM_CHECKS) as unknown as ItemFields) : { ...blankItem(), currency: data.settings.currency, ...start }
   const [form, setForm] = useState(first)
   const text = (v: number | null): string => (v === null ? '' : String(v))
   const [typed, setTyped] = useState({ price: text(first.price), deposit: text(first.deposit) })
@@ -20,6 +20,7 @@ export function ItemForm({ trip, item, start, onClose, onAdded }: {
 
   const travel = TRAVEL_KINDS.includes(form.kind)
   const car = form.kind === 'car'
+  const shared = SHARED_KINDS.includes(form.kind)
   const set = (changes: Partial<ItemFields>): void => { setForm((f) => ({ ...f, ...changes })); setError('') }
   const type = (key: keyof typeof typed) => (e: { target: { value: string } }): void => { setTyped((t) => ({ ...t, [key]: e.target.value })); setError('') }
 
@@ -82,9 +83,12 @@ export function ItemForm({ trip, item, start, onClose, onAdded }: {
       </>}
 
       <div className="section-title">Cost</div>
-      <Field label={trip.people > 1 ? 'Price per person' : 'Price'} size="one">{(id) => <input id={id} inputMode="decimal" value={typed.price} onChange={type('price')} />}</Field>
+      <Field label={trip.people > 1 && !shared ? 'Price per person' : 'Price'} size="one">{(id) => <input id={id} inputMode="decimal" value={typed.price} onChange={type('price')} />}</Field>
       <Field label="Currency" size="one">{(id) => <CurrencySelect id={id} value={form.currency} onChange={(currency) => set({ currency })} />}</Field>
-      {car && <Field label="Deposit" hint="Not counted as a cost.">{(id) => <input id={id} inputMode="decimal" value={typed.deposit} onChange={type('deposit')} />}</Field>}
+      {shared && trip.people > 1 && <Field label="The price is">{(id) => (
+        <select id={id} value={form.basis} onChange={(e) => set({ basis: e.target.value as Basis })}><option value="person">per person</option><option value="total">for the group</option></select>
+      )}</Field>}
+      {car && <Field label="Deposit">{(id) => <input id={id} inputMode="decimal" value={typed.deposit} onChange={type('deposit')} />}</Field>}
 
       <div className="section-title">Details</div>
       <Field label="Booking reference">{(id) => <input id={id} value={form.reference} onChange={(e) => set({ reference: e.target.value })} />}</Field>

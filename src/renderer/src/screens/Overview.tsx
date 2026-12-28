@@ -4,13 +4,15 @@ import { cornersOf } from '../../../shared/spots'
 import { dateNumber, daysBetween, longDay, shortDay, today, weekday } from '../../../shared/dates'
 import { inWeeks, todos, type Entry } from '../../../shared/plan'
 import type { Sleep, Stretch } from '../../../shared/places'
+import { pickedOffer, timingOf, type Part } from '../../../shared/transport'
 import type { Item, Trip } from '../../../shared/types'
 import { coverUrl, useApp, useExchange, useTime } from '../app-context'
 import { MapView } from '../map/MapView'
 import { Route } from '../map/marks'
 import { useRoute } from '../map/use-route'
-import { Icon, iconOf, type IconName } from '../parts/Icon'
+import { Icon, iconOf, iconOfWay, type IconName } from '../parts/Icon'
 import { Proposals } from '../parts/Proposals'
+import { partName } from '../transport/Transport'
 
 const count = (n: number, one: string, many = one + 's'): string => `${n} ${n === 1 ? one : many}`
 const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
@@ -25,15 +27,16 @@ function countdown(trip: Trip): string {
 }
 
 export function Overview({ trip }: { trip: Trip }) {
-  const { data, go, editItem } = useApp()
+  const { data, go } = useApp()
   const items = data.items.filter((i) => i.tripId === trip.id)
-  const { list, route } = useRoute(trip)
+  const { list, route, ways, parts, extras } = useRoute(trip)
   const ex = useExchange()
   const past = trip.endDate < today()
   const undated = items.filter((i) => !i.startDate)
   const outside = past ? [] : todos(trip, items).filter((t) => t.action.type === 'item')
-  const costs = summarise(trip, items, ex)
+  const costs = summarise(trip, items, ex, extras)
   const open = (itemId?: string): void => go({ at: 'trip', id: trip.id, tab: 'calendar', itemId })
+  const travel = (part: Part): void => go({ at: 'trip', id: trip.id, tab: 'transport', part: part.key })
   const compare = (): void => go({ at: 'trip', id: trip.id, tab: 'stays' })
   const wide = list.length < 4
   const across = list.length > 5 ? Math.ceil(list.length / Math.ceil(list.length / 4)) : list.length
@@ -47,13 +50,13 @@ export function Overview({ trip }: { trip: Trip }) {
       </div>
       <div className="route">
         {route.length ? (
-          <MapView label="Route of the trip" corners={cornersOf(route)} padding={{ top: 48, bottom: wide ? 64 : 52, left: 56, right: 56 }} unit={data.settings.distance}><Route route={route} /></MapView>
+          <MapView label="Route of the trip" corners={cornersOf(route)} padding={{ top: 48, bottom: wide ? 64 : 52, left: 56, right: 56 }} unit={data.settings.distance}><Route route={route} ways={ways} /></MapView>
         ) : <p>The route shows here once its places are on the map.</p>}
         <button onClick={() => go({ at: 'trip', id: trip.id, tab: 'map' })}><span>Open the map</span></button>
       </div>
     </div>
     <div className={'places' + (wide ? '' : ' many') + (list.length === 1 ? ' one' : '')} style={{ '--n': across } as React.CSSProperties}>
-      {list.map((s) => <Place key={s.from + s.name} trip={trip} stretch={s} alone={list.length === 1} past={past} open={open} compare={compare} add={() => editItem(trip, null)} />)}
+      {list.map((s, i) => <Place key={s.from + s.name} trip={trip} stretch={s} part={parts[i]!} home={i === list.length - 1 ? parts.at(-1)! : null} alone={list.length === 1} past={past} open={open} compare={compare} travel={travel} />)}
     </div>
     {outside.length > 0 && (
       <section className="card"><ul className="stack">
@@ -76,8 +79,8 @@ export function Overview({ trip }: { trip: Trip }) {
   </>
 }
 
-function Place({ trip, stretch: s, alone, past, open, compare, add }: {
-  trip: Trip; stretch: Stretch; alone: boolean; past: boolean; open: (id: string) => void; compare: () => void; add: () => void
+function Place({ trip, stretch: s, part, home, alone, past, open, compare, travel }: {
+  trip: Trip; stretch: Stretch; part: Part; home: Part | null; alone: boolean; past: boolean; open: (id: string) => void; compare: () => void; travel: (part: Part) => void
 }) {
   const time = useTime()
   const row = (e: Entry) => {
@@ -94,16 +97,32 @@ function Place({ trip, stretch: s, alone, past, open, compare, add }: {
     <section className={'card place' + (alone ? ' alone' : '')}>
       <div><h2>{s.name}</h2><div className="dates num">{s.from === s.to ? shortDay(s.from) : `${shortDay(s.from)} to ${shortDay(s.to)}`}</div></div>
       <ul>
-        {s.noWayFrom !== null && !past && (
-          <Thing icon="gap" missing><b>{s.noWayFrom ? `No transport from ${s.noWayFrom} yet` : `No transport to ${s.name} yet`}</b><div>{longDay(s.from)}</div><button className="link-button" onClick={add}>Add it</button></Thing>
-        )}
+        <Way part={part} past={past} onOpen={travel} />
         {s.arrive.map(row)}
         {s.sleeps.map((b) => <Bed key={b.from} nights={b.nights} sleep={b.sleep} past={past} open={open} compare={compare} />)}
         {s.things.map(row)}
         {inWeeks(trip) && !past && s.freeDays > 0 && <li className="soft">{count(s.freeDays, 'free day')}</li>}
+        {home && home.state !== 'gap' && <Way part={home} past={past} onOpen={travel} />}
       </ul>
     </section>
   )
+}
+
+/** How you get there, as far as the calendar doesn't tell it: what is missing, not booked yet or needs no booking. */
+function Way({ part, past, onOpen }: { part: Part; past: boolean; onOpen: (part: Part) => void }) {
+  const time = useTime()
+  const { state, leg, rental } = part
+  if (state === 'gap') {
+    if (past) return null
+    return <Thing icon="gap" missing><b>{part.from ? `No transport from ${part.from} yet` : `No transport to ${part.to} yet`}</b><div>{longDay(part.day)}</div><button className="link-button" onClick={() => onOpen(part)}>Add it</button></Thing>
+  }
+  // The calendar tells about everything else, but a car only where it is picked up.
+  if (!leg || (state === 'booked' && !rental) || (state === 'picked' && past)) return null
+  const name = partName(part)
+  if (state === 'picked') return <Thing icon={iconOfWay(part.way)} missing><b>{name}, not booked yet</b><div>{longDay(part.day)}</div><button className="link-button" onClick={() => onOpen(part)}>{rental && !pickedOffer(rental) ? 'Compare cars' : 'Book it'}</button></Thing>
+  if (state === 'booked' && part.items[0]!.startDate === part.day) return null
+  const { startTime } = timingOf(part)
+  return <Thing icon={iconOfWay(part.way)}><button className="name" onClick={() => onOpen(part)}>{part.to ? `${name}${part.from && ` from ${part.from}`}` : name}</button><div className="num">{weekday(part.day)} {dateNumber(part.day)}{startTime && `, ${time(startTime)}`}</div></Thing>
 }
 
 function Bed({ nights, sleep, past, open, compare }: { nights: number; sleep: Sleep; past: boolean; open: (id: string) => void; compare: () => void }) {

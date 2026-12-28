@@ -11,18 +11,20 @@ Electron, React and TypeScript, with SQLite through Node's own `node:sqlite`. Ne
 | `node tests/app/update.mjs` | Checks that an installed copy updates itself. The build runs it on Windows |
 | `npm run installer` | Makes the Windows installer in `dist/`. Run it on Windows |
 
-- `src/shared`: dates, costs, comparing stays, the one-sentence reader and the calendar file. No Electron in here.
+- `src/shared`: dates, costs, comparing stays, transport, the one-sentence reader and the calendar file. No Electron in here.
 - `src/main`: storage, backup, the AI folder, finding places and exchange rates. All saved data passes the checks in `src/shared/validate.ts`.
-- `src/renderer`: the screens. The map is in `src/renderer/src/map`, with its colours in `style.ts`. Colours, lettering and button shapes are in `src/renderer/src/theme.css`.
+- `src/renderer`: the screens. The map is in `src/renderer/src/map`, with its colours in `style.ts`, and the Transport tab in `src/renderer/src/transport`. Colours, lettering and button shapes are in `src/renderer/src/theme.css`.
 
 The app uses these services, all free and without an account:
 
 | Service | For |
 | --- | --- |
-| [OpenFreeMap](https://openfreemap.org) | The map |
+| [OpenFreeMap](https://openfreemap.org) | The map. Roads, railways and ferries in its tiles are also what `src/main/tracks.ts` follows to draw how a trip goes |
 | [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) | Height lines |
 | [Photon](https://photon.komoot.io) | Finding a place by name. Cities over 30,000 people are in `src/main/cities.txt`, so they need no internet |
 | [Frankfurter](https://frankfurter.dev) | Exchange rates of central banks, twice a day |
+
+The icon is `build/icon.ico`, with a simpler drawing for the small sizes. `build/icon.png` is the large one on its own.
 
 Trips are saved in `%APPDATA%\Travel planner\data`. They are never part of this repository. When an update changes how
 trips are saved, it first puts a copy in the `before-update` folder there.

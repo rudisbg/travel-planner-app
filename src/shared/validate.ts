@@ -1,7 +1,8 @@
 import { isDay, isTime, isZone } from './dates'
 import { CURRENCIES } from './money'
 import { SPOT_TYPES, SPOT_TYPE_NAMES, kindsOf, type SpotFields } from './spots'
-import { BASES, KINDS, LODGINGS, PAYMENTS, type ItemFields, type StopFields, type TripFields } from './types'
+import { CAR_SIZES, INSURANCES, WAYS, type CityTickets, type Leg, type Offer, type Pass, type Rental, type Transport } from './transport'
+import { BASES, KINDS, LODGINGS, PAYMENTS, SHARED_KINDS, type ItemFields, type Kind, type Memories, type PlaceMemory, type StopFields, type TripFields } from './types'
 
 // One set of checks for everything that gets saved, whoever sends it: the
 // forms, the one-sentence add or a file from an AI chat.
@@ -102,18 +103,69 @@ export function spotProblems(spot: SpotFields): string[] {
   return out
 }
 
-/** Only a stay is priced for the group. Everything else is per person, whatever was asked for. */
+/** A stay, a car and a ticket can be priced for the group. Everything else is per person, whatever was asked for. */
 export function settle<T extends ItemFields>(item: T): T {
   if (item.kind === 'stay') return { ...item, startTime: null, endTime: null, startZone: null, endZone: null }
-  return { ...item, basis: 'person', people: null, rating: '', payment: '' }
+  return { ...item, basis: item.basis === 'total' && SHARED_KINDS.includes(item.kind) ? 'total' : 'person', people: null, rating: '', payment: '' }
 }
 
 export function pick<T extends object>(from: T, checks: Checks<T>): Record<string, unknown> {
   return Object.fromEntries(Object.keys(checks).map((k) => [k, from[k as keyof T]]))
 }
 
-export const BLANK_ITEM: ItemFields = {
-  kind: 'activity', title: '', booked: false, startDate: null, startTime: null, endDate: null, endTime: null,
+/** An empty item. Only a stay starts with a price for everyone. */
+export const blankItem = (kind: Kind = 'activity'): ItemFields => ({
+  kind, title: '', booked: false, startDate: null, startTime: null, endDate: null, endTime: null,
   startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '', link: '',
-  price: null, currency: 'EUR', basis: 'total', people: null, deposit: null, rating: '', payment: ''
+  price: null, currency: 'EUR', basis: kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: ''
+})
+
+// ---------- transport and memories, which are saved whole ----------
+
+const bool: Check = (v) => (typeof v === 'boolean' ? null : 'must be true or false')
+const id = text(100)
+const listOf = <T>(checks: Checks<T>, max = 200): Check => (v) => {
+  if (!Array.isArray(v) || v.length > max) return `must be a list of at most ${max}`
+  for (const x of v) {
+    const wrong = isRecord(x) ? complete(checks, x)[0] : 'must be an object'
+    if (wrong) return `has an entry where ${wrong}`
+  }
+  return null
 }
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+/** Like problems, and nothing may be missing. */
+const complete = <T>(checks: Checks<T>, x: Record<string, unknown>): string[] =>
+  [...problems(checks, x), ...Object.keys(checks).filter((k) => !(k in x)).map((k) => `"${k}" is missing`)]
+
+const LEG_CHECKS: Checks<Leg> = {
+  id, from: text(500), to: text(500), day, way: oneOf(WAYS), name: text(200), needs: bool, startTime: orNull(time), endTime: orNull(time), later: whole(0, 5),
+  price: orNull(money), currency: oneOf(CURRENCIES), basis: oneOf(['person', 'total']), company: text(200), link, note: text(20_000), rentalId: orNull(id), itemId: orNull(id)
+}
+/** The fields of a car to compare that somebody fills in. */
+export const OFFER_CHECKS: Checks<Omit<Offer, 'id' | 'batchId'>> = {
+  company: name, size: oneOf(CAR_SIZES), seats: orNull(whole(1, 20)), automatic: bool, price: orNull(money), currency: oneOf(CURRENCIES), per: oneOf(['day', 'total']),
+  partial: orNull(money), full: orNull(money), insurance: oneOf(INSURANCES),
+  risk: (v) => (isRecord(v) ? complete({ none: orNull(money), partial: orNull(money), full: orNull(money) }, v)[0] ?? null : 'must hold "none", "partial" and "full"'),
+  deposit: orNull(money), abroad: orNull(bool), where: text(200), distance: text(200), note: text(20_000), link
+}
+const RENTAL_CHECKS: Checks<Rental> = {
+  id, early: whole(-366, 366), late: whole(-366, 366), startTime: orNull(time), endTime: orNull(time), notes: text(20_000),
+  offers: listOf({ id, ...OFFER_CHECKS, batchId: orNull(id) }), pickedId: orNull(id), itemId: orNull(id)
+}
+const PASS_CHECKS: Checks<Pass> = { id, name: text(200), price: orNull(money), days: whole(1, 366), people: whole(1, 100) }
+const TICKET_CHECKS: Checks<CityTickets> = {
+  city: text(500), currency: oneOf(CURRENCIES), single: orNull(money), rides: whole(1, 50), passes: listOf(PASS_CHECKS), bought: bool, note: text(20_000),
+  on: (v) => (isRecord(v) && Object.entries(v).every(([d, x]) => isDay(d) && isRecord(x) && isDay(x.start) && id(x.pass) === null) ? null : 'must hold a pass for each day')
+}
+const TRANSPORT_CHECKS: Checks<Transport> = { legs: listOf(LEG_CHECKS), rentals: listOf(RENTAL_CHECKS), tickets: listOf(TICKET_CHECKS) }
+
+const photo: Check = (v) => (typeof v === 'string' && /^(preset:[a-z]+|file:[0-9a-f-]{36}\.jpg)$/.test(v) ? null : 'must be a photo of the app')
+const MEMORY_CHECKS: Checks<Memories> = {
+  who: text(500), best: text(20_000), next: text(20_000), folder: orNull(text(1000)),
+  places: listOf<PlaceMemory>({
+    name: text(500), rating: whole(0, 5), story: text(20_000), main: orNull(photo),
+    photos: (v) => (Array.isArray(v) && v.length <= 200 && v.every((p) => photo(p) === null) ? null : 'must be a list of at most 200 photos')
+  })
+}
+export const transportProblems = (t: Transport): string[] => complete(TRANSPORT_CHECKS, t as unknown as Record<string, unknown>)
+export const memoryProblems = (m: Memories): string[] => complete(MEMORY_CHECKS, m as unknown as Record<string, unknown>)

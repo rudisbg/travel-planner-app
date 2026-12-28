@@ -3,7 +3,8 @@ import { rangeLabel, today } from '../../../shared/dates'
 import { money } from '../../../shared/money'
 import { stayOn, tripNights } from '../../../shared/plan'
 import type { Trip } from '../../../shared/types'
-import { coverUrl, useApp, useExchange } from '../app-context'
+import { coverUrl, firstTab, useApp, useExchange } from '../app-context'
+import { aroundTrip } from '../map/use-route'
 import { Bar } from '../parts/Bar'
 import { Proposals } from '../parts/Proposals'
 import { Heading } from '../parts/Heading'
@@ -52,13 +53,13 @@ function TripCard({ trip, past = false }: { trip: Trip; past?: boolean }) {
   const items = data.items.filter((i) => i.tripId === trip.id)
   const nights = tripNights(trip)
   const slept = nights.filter((n) => stayOn(items, n)).length
-  const { perPerson, unknown } = summarise(trip, items, ex)
+  const { perPerson, unknown } = summarise(trip, items, ex, aroundTrip(data, trip).extras)
   const stays = !nights.length ? 'A day trip' : slept === nights.length ? 'Every night has a stay' : slept ? `${slept} of ${nights.length} nights have a stay` : 'No stays booked yet'
   return (
     <article className={'card trip-card' + (past ? ' small' : '')}>
       <img src={coverUrl(trip.cover)} alt="" />
       <div className="body">
-        <h3><button onClick={() => go({ at: 'trip', id: trip.id, tab: 'overview' })}>{trip.name}</button></h3>
+        <h3><button onClick={() => go({ at: 'trip', id: trip.id, tab: firstTab(trip) })}>{trip.name}</button></h3>
         <div className="dates">{rangeLabel(trip.startDate, trip.endDate)}</div>
         <div className="facts num">
           {!past && <div>{stays}</div>}

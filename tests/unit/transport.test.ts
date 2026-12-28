@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest'
+import { readQuick } from '../../src/renderer/src/transport/quick'
+import { summarise } from '../../src/shared/costs'
+import { averageRating, NO_MEMORIES, photosOf, visited } from '../../src/shared/memories'
+import { EUROS } from '../../src/shared/money'
+import { stretches } from '../../src/shared/places'
+import {
+  NO_TRANSPORT, SINGLES, blankOffer, blankRental, cheaper, daysIn, extrasOf, legItem, offerTotal, partsOf, putOn, rentalItem, rentalSpan, ticketsCost, transportCost,
+  type CityTickets, type Leg, type Transport
+} from '../../src/shared/transport'
+import { item, trip as plain } from './shared.test'
+
+const trip = { ...plain, destinations: 'Ljubljana, Bled, Kranjska Gora' }
+const stay = (place: string, startDate: string, endDate: string) => item({ kind: 'stay', title: `${place} rooms`, place, booked: true, startDate, endDate })
+const beds = [stay('Ljubljana', '2027-06-12', '2027-06-14'), stay('Bled', '2027-06-14', '2027-06-16'), stay('Kranjska Gora', '2027-06-16', '2027-06-18'), stay('Ljubljana', '2027-06-18', '2027-06-19')]
+const flight = item({ kind: 'flight', title: 'Flight', booked: true, startDate: '2027-06-12', startTime: '08:45', endPlace: 'Ljubljana', price: 85 })
+const items = [...beds, flight]
+const list = stretches(trip, items, undefined)
+const leg = (from: string, to: string, day: string, more: Partial<Leg> = {}): Leg => ({
+  id: from + to, from, to, day, way: 'train', name: '', needs: true, startTime: null, endTime: null, later: 0, price: null, currency: 'EUR', basis: 'person', company: '', link: '', note: '',
+  rentalId: null, itemId: null, ...more
+})
+const states = (transport: Transport, all = items) => partsOf(trip, list, all, transport).map((p) => p.state)
+
+describe('the parts of a trip', () => {
+  it('finds the gaps and what the calendar already holds', () => {
+    expect(partsOf(trip, list, items, NO_TRANSPORT).map((p) => [p.from, p.to, p.state])).toEqual([
+      ['', 'Ljubljana', 'booked'], ['Ljubljana', 'Bled', 'gap'], ['Bled', 'Kranjska Gora', 'gap'], ['Kranjska Gora', 'Ljubljana', 'gap'], ['Ljubljana', '', 'gap']
+    ])
+  })
+  it('goes from a gap to not booked yet to booked, and needs no booking to walk', () => {
+    const picked = leg('Ljubljana', 'Bled', '2027-06-14')
+    expect(states({ ...NO_TRANSPORT, legs: [picked, leg('Bled', 'Kranjska Gora', '2027-06-16', { way: 'walk', needs: false })] })).toEqual(['booked', 'picked', 'sorted', 'gap', 'gap'])
+    const train = item({ kind: 'train', title: 'Train', booked: true, startDate: '2027-06-14', place: 'Ljubljana', endPlace: 'Bled' })
+    expect(states({ ...NO_TRANSPORT, legs: [{ ...picked, itemId: train.id }] }, [...items, train])[1]).toBe('booked')
+    // Taken out of the calendar by hand.
+    expect(states({ ...NO_TRANSPORT, legs: [{ ...picked, itemId: 'gone' }] })[1]).toBe('picked')
+  })
+  it('writes a ride through the night on the day it leaves', () => {
+    const part = partsOf(trip, list, items, { ...NO_TRANSPORT, legs: [leg('Ljubljana', 'Bled', '2027-06-14', { startTime: '22:10', endTime: '06:30', later: 1 })] })[1]!
+    expect(legItem(part, part.leg!)).toMatchObject({ kind: 'train', title: 'Train to Bled', startDate: '2027-06-13', endDate: '2027-06-14', startTime: '22:10', endTime: '06:30' })
+  })
+})
+
+describe('rental cars', () => {
+  const offer = { ...blankOffer('EUR'), id: 'o', company: 'Blue Lake Rental', price: 38, partial: 14, insurance: 'partial' as const, deposit: 600, abroad: false }
+  const rental = { ...blankRental('r'), offers: [offer], pickedId: 'o', startTime: '11:00' }
+  const plan: Transport = { legs: [leg('Ljubljana', 'Bled', '2027-06-14', { way: 'car', rentalId: 'r' }), leg('Bled', 'Kranjska Gora', '2027-06-16', { way: 'car', rentalId: 'r' })], rentals: [rental], tickets: [] }
+  const parts = partsOf(trip, list, items, plan)
+  it('runs from the first part it covers to the last', () => {
+    const span = rentalSpan(rental, parts)!
+    expect(span).toMatchObject({ from: '2027-06-14', to: '2027-06-16', days: 2 })
+    expect(rentalSpan({ ...rental, early: -1, late: 2 }, parts)).toMatchObject({ from: '2027-06-13', to: '2027-06-18', days: 5 })
+    expect(offerTotal(offer, span.days)).toBe(104)
+    expect(offerTotal(offer, span.days, 'none')).toBe(76)
+    expect(offerTotal({ ...offer, per: 'total' }, span.days)).toBe(52)
+    expect(rentalItem(rental, offer, span)).toMatchObject({ kind: 'car', title: 'Blue Lake Rental', startDate: '2027-06-14', startTime: '11:00', endDate: '2027-06-16', price: 104, basis: 'total', deposit: 600 })
+    expect(rentalItem(rental, offer, span).info).toContain('Not allowed in other countries')
+  })
+  it('is split over the group and counted once', () => {
+    expect(transportCost(trip, list, parts, plan, EUROS)).toEqual({ perPerson: 111, total: 444, unknown: 0 })
+  })
+})
+
+describe('tickets in a city', () => {
+  const t: CityTickets = {
+    city: 'Ljubljana', currency: 'EUR', single: 1.3, rides: 4, bought: false, note: '', on: {},
+    passes: [{ id: 'day', name: 'Day pass', price: 4.5, days: 1, people: 1 }, { id: 'two', name: 'Group, two days', price: 12, days: 2, people: 4 }]
+  }
+  const days = daysIn(list, 'ljubljana')
+  it('knows every day in the city', () => expect(days).toEqual(['2027-06-12', '2027-06-13', '2027-06-14', '2027-06-18', '2027-06-19']))
+  it('says what is cheaper for everyone', () => {
+    expect(cheaper(t, 4)).toMatchObject({ pass: { id: 'two' }, cost: 12, singles: 41.6 })
+    expect(cheaper({ ...t, single: null }, 4)).toBeNull()
+  })
+  it('puts a pass on the days it covers and takes it off as a whole', () => {
+    const on = putOn(t, days, 'two', '2027-06-13')
+    expect(Object.keys(on)).toEqual(['2027-06-13', '2027-06-14'])
+    expect(ticketsCost({ ...t, on }, days, 4)).toBe(12)
+    expect(putOn({ ...t, on }, days, 'two', '2027-06-14')).toEqual({})
+    expect(Object.keys(putOn({ ...t, on }, days, SINGLES, '2027-06-14'))).toEqual(['2027-06-14'])
+  })
+  it('counts in the cost of the trip once it is bought', () => {
+    const tickets = { ...t, on: putOn(t, days, 'day', '2027-06-12') }
+    const plan = { ...NO_TRANSPORT, tickets: [tickets] }
+    const parts = partsOf(trip, list, items, plan)
+    expect(extrasOf(trip, list, parts, plan)).toEqual([])
+    const extras = extrasOf(trip, list, parts, { ...plan, tickets: [{ ...tickets, bought: true }] })
+    expect(summarise(trip, items, EUROS, extras).rows).toEqual([{ category: 'Flights', perPerson: 85 }, { category: 'Other transport', perPerson: 4.5 }])
+  })
+})
+
+describe('one line with times and a price', () => {
+  it.each([
+    ['bus 10:05 to 11:20 €7', { startTime: '10:05', endTime: '11:20', price: 7, currency: 'EUR' }],
+    ['train 9.40 €10.50', { startTime: '09:40', price: 10.5, currency: 'EUR' }],
+    ['ferry 1200 JPY together', { price: 1200, currency: 'JPY', basis: 'total' }],
+    ['train', {}]
+  ])('%s', (line, read) => expect(readQuick(line)).toEqual(read))
+})
+
+describe('a trip that is over', () => {
+  const day = item({ title: 'Palace', place: 'Piran', booked: true, startDate: '2027-06-13' })
+  const over = { ...trip, destinations: 'Ljubljana, Bled, Kranjska Gora, Piran' }
+  const memories = {
+    ...NO_MEMORIES, places: [
+      { name: 'bled', rating: 5, story: '', photos: ['file:a.jpg', 'file:b.jpg'], main: 'file:b.jpg' }, { name: 'Piran', rating: 4, story: '', photos: [], main: null }
+    ]
+  }
+  const places = visited(over, stretches(over, [...items, day], undefined), [...items, day], memories)
+  it('tells about every place once, also one without a night', () => {
+    expect(places.map((p) => [p.name, p.nights, p.days.length])).toEqual([['Ljubljana', 3, 2], ['Bled', 2, 1], ['Kranjska Gora', 2, 1], ['Piran', 0, 0]])
+    expect(places[0]!.things.map((t) => t.text)).toEqual(['Ljubljana rooms, 2 nights', 'Ljubljana rooms, 1 night'])
+    expect(places[3]!.things.map((t) => t.text)).toEqual(['Palace'])
+  })
+  it('rates the trip by the places that have stars, and shows the main photo first', () => {
+    expect(averageRating(places)).toBe(4.5)
+    expect(averageRating([])).toBeNull()
+    expect(photosOf(places[1]!.memory)).toEqual(['file:b.jpg', 'file:a.jpg'])
+  })
+})

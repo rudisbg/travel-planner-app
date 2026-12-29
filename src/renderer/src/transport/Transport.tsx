@@ -17,7 +17,7 @@ import { Check, NotesField, NumberField, Switch, TextField, TimeField } from '..
 import { Icon, iconOfWay } from '../parts/Icon'
 import { useDraft } from '../parts/use-draft'
 import { CityCard, blankCity } from './CityCard'
-import { DayStrip } from './DayStrip'
+import { DayLine } from './DayLine'
 import { readQuick } from './quick'
 import { RentalCard } from './RentalCard'
 
@@ -42,7 +42,7 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
   const { data, act } = useApp()
   const ex = useExchange()
   const found = useRoute(trip)
-  const { list, route } = found
+  const { list, route, passing } = found
   const items = data.items.filter((i) => i.tripId === trip.id)
   const [chosen, setChosen] = useState<Open | undefined>(() => {
     if (start) lastOpen.set(trip.id, { part: start })
@@ -80,10 +80,10 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
       </div>
 
       <div className="around-top">
-        <DayStrip trip={trip} list={list} plan={plan} parts={parts} items={items} open={part?.key} onPart={showPart} />
+        <DayLine trip={trip} list={list} plan={plan} parts={parts} items={items} open={part?.key} onPart={showPart} />
         <div className="mini route">
           {route.length
-            ? <MapView label="Route of the trip" corners={cornersOf(route)} padding={{ top: 40, bottom: 94, left: 64, right: 64 }} unit={data.settings.distance}><Route route={route} ways={found.ways} lit={litKey(part, found)} /></MapView>
+            ? <MapView label="Route of the trip" corners={cornersOf([...route, ...passing])} padding={{ top: 40, bottom: 94, left: 64, right: 64 }} unit={data.settings.distance}><Route route={route} passing={passing} ways={found.ways} lit={litKey(part, found)} /></MapView>
             : <p>The route shows here once its places are on the map.</p>}
           {route.length > 0 && <button aria-label="Enlarge the map" onClick={() => setLarge(true)}><i><Icon name="grow" size={20} /></i></button>}
           {route.length > 0 && <MapNote part={part} ways={found.ways} />}
@@ -121,7 +121,7 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
 }
 
 /** The part to point out on the map. A part to or from home isn't on it. */
-const litKey = (part: Part | undefined, { ways }: TripRoute): string | null => ways.find((w) => w.key === part?.key)?.key ?? null
+const litKey = (part: Part | undefined, { ways }: TripRoute): string | null => ways.find((w) => w.key === part?.key && w.lines.length)?.key ?? null
 
 function wayFacts(way: MapWay | undefined, unit: 'km' | 'miles', part: Part): string {
   if (!way?.meters) return ''
@@ -134,14 +134,14 @@ function MapNote({ part, ways }: { part: Part | undefined; ways: MapWay[] }) {
   const way = ways.find((w) => w.key === part?.key)
   if (part && way?.meters) return <p className="map-chip num"><small>{partTitle(part)}</small>{wayFacts(way, unit, part)}</p>
   const all = ways.reduce((sum, w) => sum + (w.meters ?? 0), 0)
-  return all > 0 && ways.every((w) => w.meters) ? <p className="map-chip num"><small>The whole route</small>{distance(all, unit)} in all</p> : null
+  return all > 0 && ways.every((w) => w.home || w.meters) ? <p className="map-chip num"><small>The whole route</small>{distance(all, unit)} in all</p> : null
 }
 
 /** The map in a window of its own, to zoom with the wheel and move with the mouse. */
 function LargeMap({ found, parts, open, onPart, onClose }: { found: TripRoute; parts: Part[]; open: string | undefined; onPart: (part: Part) => void; onClose: () => void }) {
   const { distance: unit } = useApp().data.settings
-  const { route, ways } = found
-  const [{ first, view }] = useState(() => ({ first: cornersOf(route), view: `route ${Date.now()}` }))
+  const { route, passing, ways } = found
+  const [{ first, view }] = useState(() => ({ first: cornersOf([...route, ...passing]), view: `route ${Date.now()}` }))
   return (
     <dialog className="large-map" aria-label="The route" ref={(box) => { if (box && !box.open) box.showModal() }} onCancel={(e) => { e.preventDefault(); onClose() }}>
       <div className="row"><h2>The route</h2><button className="plain-button push" onClick={onClose}>Close</button></div>
@@ -152,7 +152,7 @@ function LargeMap({ found, parts, open, onPart, onClose }: { found: TripRoute; p
           ))}
         </div>
       }>
-        <Route route={route} ways={ways} lit={ways.some((w) => w.key === open) ? open : null} />
+        <Route route={route} passing={passing} ways={ways} lit={ways.some((w) => w.key === open) ? open : null} />
       </MapView>
     </dialog>
   )
@@ -167,11 +167,11 @@ export const partName = (part: Part): string => {
 function PartButton({ part, way, plan, parts, on, onOpen }: { part: Part; way: MapWay | undefined; plan: Plan; parts: Part[]; on: boolean; onOpen: () => void }) {
   const time = useTime()
   const { distance: unit } = useApp().data.settings
-  const { startTime, endTime } = timingOf(part)
+  const { startDate, startTime, endTime } = timingOf(part)
   const span = part.rental && part.state !== 'booked' ? rentalSpan(part.rental, parts) : null
   const rental = part.rental
   const facts = [
-    longDay(part.day), way?.meters ? distance(way.meters, unit).replace(' ', '\u00a0') : '',
+    longDay(startTime ? startDate : part.day), way?.meters ? distance(way.meters, unit).replace(' ', '\u00a0') : '',
     rental && span ? [span.parts[0]!.key === part.key && rental.startTime && `pick up ${time(rental.startTime)}`, span.parts.at(-1)!.key === part.key && rental.endTime && `drop off ${time(rental.endTime)}`].filter(Boolean).join(', ')
       : startTime ? (endTime ? `${time(startTime)} to ${time(endTime)}` : time(startTime)) : ''
   ].filter(Boolean).join(', ')
@@ -304,7 +304,7 @@ function LegForm({ part, leg, editing: { trip, change, latest } }: { part: Part;
 
 /** Something that the calendar holds, with what to do about it. */
 function InCalendar({ item, part, editing: { trip } }: { item: Item; part: Part; editing: Editing }) {
-  const { act, say, go, editItem } = useApp()
+  const { act, say, editItem } = useApp()
   const time = useTime()
   const cost = costLines(item, trip.people, useExchange())
   const mine = part.leg !== null && (item.id === part.leg.itemId || item.id === part.rental?.itemId)
@@ -325,7 +325,6 @@ function InCalendar({ item, part, editing: { trip } }: { item: Item; part: Part;
       {lines.map((l, i) => <div key={i} className="num">{l}</div>)}
       {item.info && <p className="soft">{item.info}</p>}
       <div className="row">
-        <button className="link-button" onClick={() => go({ at: 'trip', id: trip.id, tab: 'calendar', itemId: item.id })}>Show in the calendar</button>
         <button className="link-button" onClick={() => editItem(trip, item)}>Edit</button>
         {item.booked ? <button className="link-button" onClick={() => void setBooked(false)}>Not booked after all</button> : <button className="main-button push" onClick={() => void setBooked(true)}>Confirm as booked</button>}
       </div>

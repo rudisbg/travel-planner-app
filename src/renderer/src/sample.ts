@@ -48,8 +48,8 @@ export const SAMPLES: Sample[] = [
       { name: 'Mount Fløyen', type: 'nature', kind: 'Viewpoint', lat: 60.394, lon: 5.343, note: 'The funicular is quicker than the stairs.' },
       { name: 'Steinsdalsfossen', type: 'nature', kind: 'Waterfall', lat: 60.372, lon: 6.1, note: 'A path goes behind the water.' },
       { name: 'Stegastein', type: 'nature', kind: 'Viewpoint', lat: 60.909, lon: 7.213 },
-      { name: 'Borgund stave church', type: 'cultural', kind: 'Architecture or ruins', lat: 61.047, lon: 7.812 },
-      { name: 'Opera house roof', type: 'cultural', kind: 'Architecture or ruins', lat: 59.907, lon: 10.753 }
+      { name: 'Borgund stave church', type: 'cultural', kind: 'Church or temple', lat: 61.047, lon: 7.812 },
+      { name: 'Opera house roof', type: 'cultural', kind: 'Architecture', lat: 59.907, lon: 10.753 }
     ],
     items: [
       { kind: 'flight', title: 'Flight to Bergen', booked: true, on: 0, startTime: '10:40', endTime: '12:05', endPlace: 'Bergen', price: 95, reference: 'SAMPLE1', info: 'Bag drop closes 40 minutes before.' },
@@ -92,7 +92,7 @@ export const SAMPLES: Sample[] = [
         legs: [leg('Ljubljana', 'Bled', day(2), 'car', { rentalId: rental.id }), leg('Bled', 'Kranjska Gora', day(4), 'car', { rentalId: rental.id })],
         rentals: [rental],
         tickets: [{
-          city: 'Ljubljana', currency: 'EUR', single: 1.3, rides: 4, passes: [{ id: 'day', name: 'Day pass', price: 4.5, days: 1, people: 1 }],
+          city: 'Ljubljana', currency: 'EUR', single: 1.3, passes: [{ id: 'day', name: 'Day pass', price: 4.5, days: 1, people: 1 }],
           on: { [day(0)]: { pass: 'day', start: day(0) }, [day(1)]: { pass: 'day', start: day(1) } }, bought: false, note: ''
         }]
       }
@@ -103,10 +103,10 @@ export const SAMPLES: Sample[] = [
     trip: { name: 'A month in Japan (sample)', destinations: 'Tokyo, Hakone, Kyoto, Hiroshima, Osaka', people: 2, timeZone: 'Asia/Tokyo' },
     at: { Tokyo: [35.68, 139.69], Hakone: [35.23, 139.02], Kyoto: [35.01, 135.77], Hiroshima: [34.39, 132.46], Osaka: [34.69, 135.5] },
     spots: [
-      { name: 'Nikko', type: 'cultural', kind: 'Architecture or ruins', lat: 36.757, lon: 139.6 },
+      { name: 'Nikko', type: 'cultural', kind: 'Church or temple', lat: 36.757, lon: 139.6 },
       { name: 'Lake Ashi', type: 'swimming', kind: 'Lake', lat: 35.205, lon: 139.0 },
       { name: 'Fushimi Inari', type: 'nature', kind: 'Hike', lat: 34.967, lon: 135.773, note: 'Early, before the crowds.' },
-      { name: 'Himeji castle', type: 'cultural', kind: 'Architecture or ruins', lat: 34.839, lon: 134.694 },
+      { name: 'Himeji castle', type: 'cultural', kind: 'Castle', lat: 34.839, lon: 134.694 },
       { name: 'Miyajima', type: 'nature', kind: 'Viewpoint', lat: 34.296, lon: 132.32 },
       { name: 'Dotonbori', type: 'food', kind: 'Street food', lat: 34.669, lon: 135.501 }
     ],

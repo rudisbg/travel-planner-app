@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { dateStyle, fullDay, readDay } from '../../../shared/dates'
+import { addDays, dateNumber, dateStyle, dayRange, formatTime, fullDay, isDay, monthName, readDay, readTime, today, weekdayIndex } from '../../../shared/dates'
 import { CURRENCIES, currencyName } from '../../../shared/money'
+import { useApp } from '../app-context'
 
 /** A row of buttons where one is chosen. */
 export function Choices<T extends string | number>({ label, options, value, onPick }: {
@@ -29,8 +30,8 @@ export function Dialog({ title, onClose, onSubmit, footer, children }: {
     <dialog ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose() }}>
       <form noValidate onSubmit={(e) => {
         e.preventDefault()
-        // A half-typed date is still shown but not passed on, so saving would quietly keep the old one.
-        const unfinished = e.currentTarget.querySelector<HTMLInputElement>('.date-field input:invalid')
+        // A half-typed date or time is still shown but not passed on, so saving would quietly keep the old one.
+        const unfinished = e.currentTarget.querySelector<HTMLInputElement>('.date-field input:invalid, .time-field:invalid')
         if (unfinished) unfinished.reportValidity()
         else onSubmit()
       }}>
@@ -57,7 +58,7 @@ export function Field({ label, size = 'half', hint, children }: {
 
 /**
  * A day, written the way that is chosen in the settings. The browser's own date field follows the language of
- * Windows, which puts the month first on many computers, so that one is only used for its calendar.
+ * Windows, which puts the month first and starts the week on Sunday on many computers.
  */
 export function DateField({ id, value, min, max, onChange }: {
   id: string; value: string | null; min?: string; max?: string; onChange: (day: string | null) => void
@@ -66,7 +67,7 @@ export function DateField({ id, value, min, max, onChange }: {
   const [seen, setSeen] = useState(value)
   const { order, mark, hint, words } = dateStyle()
   const field = useRef<HTMLInputElement>(null)
-  const picker = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
   // The form changed the day itself, such as moving the last day along with the first.
   if (seen !== value) {
     setSeen(value)
@@ -97,11 +98,88 @@ export function DateField({ id, value, min, max, onChange }: {
   return (
     <div className="date-field">
       <input id={id} ref={field} value={text} inputMode="numeric" autoComplete="off" placeholder={hint} onChange={(e) => type(e.target.value)} onBlur={tidy} />
-      <input ref={picker} className="picker" type="date" tabIndex={-1} aria-hidden="true" min={min} max={max} value={value ?? ''} onChange={(e) => { if (e.target.value) change(fullDay(e.target.value)) }} />
-      <button type="button" aria-label="Open a calendar" onClick={() => picker.current!.showPicker()}>
+      <button type="button" aria-label="Open a calendar" aria-expanded={open} onClick={() => setOpen(!open)}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" aria-hidden="true"><path d="M4 6h16v14H4zM4 10.5h16M8.5 3v5M15.5 3v5" /></svg>
       </button>
+      {open && <MonthPicker field={field.current!} value={value} min={min} max={max} onClose={() => setOpen(false)} onPick={(day) => { change(fullDay(day)); setOpen(false); field.current!.focus() }} />}
     </div>
+  )
+}
+
+const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const monthOf = (day: string): string => day.slice(0, 7) + '-01'
+const nextMonth = (first: string, n: number): string => monthOf(addDays(first, n > 0 ? 32 : -1))
+
+/** One month to pick a day from, with weeks from Monday. It opens over everything, also over the edge of a window. */
+function MonthPicker({ field, value, min, max, onPick, onClose }: { field: HTMLElement; value: string | null; min?: string; max?: string; onPick: (day: string) => void; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const begin = isDay(value) ? value : min && today() < min ? min : max && today() > max ? max : today()
+  const [at, setAt] = useState(begin)
+  const first = monthOf(at)
+  const monday = addDays(first, -((weekdayIndex(first) + 6) % 7))
+  const days = dayRange(monday, addDays(monday, 41))
+  const allowed = (day: string): boolean => (!min || day >= min) && (!max || day <= max)
+
+  useEffect(() => {
+    const el = box.current!
+    el.showPopover()
+    const f = field.getBoundingClientRect(), size = el.getBoundingClientRect()
+    const below = f.bottom + 6 + size.height <= innerHeight || f.top < size.height + 6
+    el.style.left = `${Math.max(8, Math.min(f.left, innerWidth - size.width - 8))}px`
+    el.style.top = `${Math.max(8, below ? Math.min(f.bottom + 6, innerHeight - size.height - 8) : f.top - 6 - size.height)}px`
+  }, [field])
+  useEffect(() => { box.current!.querySelector<HTMLElement>('[data-at]')?.focus() }, [at])
+
+  const move = (e: React.KeyboardEvent): void => {
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key]
+    if (!by || !(e.target as HTMLElement).closest('.month-days')) return
+    e.preventDefault()
+    setAt(addDays(at, by))
+  }
+  return (
+    <div ref={box} popover="auto" className="month-picker" role="group" aria-label="Pick a day" onKeyDown={move} onToggle={(e) => { if (e.newState === 'closed') onClose() }}>
+      <div className="row">
+        <button type="button" className="plain-button" aria-label="Month before" onClick={() => setAt(nextMonth(first, -1))}>‹</button>
+        <b aria-live="polite">{monthName(first)} {first.slice(0, 4)}</b>
+        <button type="button" className="plain-button" aria-label="Month after" onClick={() => setAt(nextMonth(first, 1))}>›</button>
+      </div>
+      <div className="month-week">{WEEK.map((d) => <span key={d}>{d}</span>)}</div>
+      <div className="month-days num">
+        {days.map((d) => (monthOf(d) !== first ? <span key={d} /> : (
+          <button key={d} type="button" tabIndex={d === at ? 0 : -1} data-at={d === at || undefined} aria-label={fullDay(d)} aria-pressed={d === value} aria-disabled={!allowed(d)}
+            className={d === today() ? 'today' : undefined} onClick={() => { if (allowed(d)) onPick(d) }}>{dateNumber(d)}</button>
+        )))}
+      </div>
+    </div>
+  )
+}
+
+/** A time. The browser's own time field shows am and pm when Windows is set to a language that does. */
+export function TimeInput({ id, label, value, onChange, onDone }: { id?: string; label?: string; value: string | null; onChange: (time: string | null) => void; onDone?: (time: string | null) => void }) {
+  const { time24 } = useApp().data.settings
+  const show = (time: string | null): string => (time ? formatTime(time, time24) : '')
+  const [text, setText] = useState(show(value))
+  const [seen, setSeen] = useState(value)
+  const field = useRef<HTMLInputElement>(null)
+  if (seen !== value) {
+    setSeen(value)
+    if ((value || null) !== readTime(text)) setText(show(value))
+  }
+  useEffect(() => { field.current!.setCustomValidity(!text.trim() || readTime(text) ? '' : `Write the time as ${show('19:30')}.`) })
+  const type = (typed: string): void => {
+    // The minutes begin by themselves after two numbers.
+    const full = typed.length > text.length && /^([01]\d|2[0-3])$/.test(typed) ? typed + ':' : typed
+    setText(full)
+    onChange(readTime(full.replace(/:$/, '')))
+  }
+  const tidy = (): void => {
+    const time = readTime(text.trim().replace(/[:.]$/, ''))
+    if (time) { setText(show(time)); onChange(time) }
+    if (time || !text.trim()) onDone?.(time)
+  }
+  return (
+    <input id={id} ref={field} className="time-field num" aria-label={label} value={text} inputMode="numeric" autoComplete="off" placeholder={time24 ? 'hh:mm' : 'h:mm am'}
+      onChange={(e) => type(e.target.value)} onBlur={tidy} onKeyDown={(e) => { if (e.key === 'Enter' && onDone) tidy() }} />
   )
 }
 
@@ -119,11 +197,3 @@ export function ZoneSelect({ id, value, onChange, none }: { id: string; value: s
 export const CurrencySelect = ({ id, value, onChange }: { id: string; value: string; onChange: (currency: string) => void }) => (
   <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>{CURRENCIES.map((c) => <option key={c} value={c}>{currencyName(c)}</option>)}</select>
 )
-
-/** Turns what was typed into a number. Accepts a decimal comma and thousands. Null when empty, NaN when it is not a number. */
-export function toNumber(typed: string): number | null {
-  const s = typed.replace(/[€$£¥\s'’]/g, '')
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return Number(s.replaceAll(',', ''))
-  if (/^\d{1,3}(\.\d{3})+,\d+$/.test(s) || /^\d{1,3}(\.\d{3}){2,}$/.test(s)) return Number(s.replaceAll('.', '').replace(',', '.'))
-  return s === '' ? null : Number(s.replace(',', '.'))
-}

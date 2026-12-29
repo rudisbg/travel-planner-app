@@ -67,6 +67,12 @@ export function App() {
   useEffect(() => { document.documentElement.dataset.contrast = strong ? 'strong' : 'normal' }, [strong])
   useEffect(() => { window.scrollTo(0, 0) }, [place.at, place.at === 'trip' && place.id, place.at === 'trip' && place.tab])
 
+  // Whatever has a place and no spot on the map yet is looked up quietly, also what an AI chat or the sentence box added.
+  const opened = place.at === 'trip' ? place.id : null
+  const unplaced = opened && data ? JSON.stringify([...data.places.filter((p) => p.tripId === opened).map((p) => p.name),
+    ...data.items.filter((i) => i.tripId === opened && i.kind !== 'stay' && (i.place || i.endPlace) && !i.pin && (i.lat === null || i.endLat === null)).map((i) => [i.id, i.kind, i.title, i.place, i.endPlace])]) : ''
+  useEffect(() => { if (opened) void window.planner.call('findPlans', opened) }, [opened, unplaced])
+
   const context = useMemo<AppContext | null>(() => data && {
     data, update, act, go: setPlace, say: setToast,
     editItem: (trip, item, start, onAdded) => setForm(item?.kind === 'stay' ? { type: 'stay', trip, stay: item, stop: null } : { type: 'item', trip, item, start, onAdded }),

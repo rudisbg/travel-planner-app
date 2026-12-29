@@ -1,4 +1,5 @@
 import { addDays, dayRange, daysBetween } from './dates'
+import { sameTown } from './names'
 import { entriesOn, stayOn, tripNights, type Entry } from './plan'
 import { bookedStays, openStops, optionsOf } from './stays'
 import { sameName as same } from './spots'
@@ -72,10 +73,13 @@ export function stretches(trip: Trip, items: Item[], plan: Plan | undefined): St
   for (const { day: d, entry } of all) {
     const { item } = entry
     const travels = TRAVEL_KINDS.includes(item.kind)
-    const by = (name: string): Stretch | undefined => (name.trim() ? out.find((s) => same(s.name, name) && s.from <= d && d <= s.to) : undefined)
+    const by = (name: string): Stretch | undefined => (name.trim() ? out.find((s) => (same(s.name, name) || (travels && sameTown(s.name, name))) && s.from <= d && d <= s.to) : undefined)
     const there = travels ? by(item.endPlace) : by(item.place)
     const at = there ?? out.findLast((s) => s.from <= d) ?? out[0]!
-    const arrives = travels && (there !== undefined || (d <= at.from && !by(item.place)))
+    // On the day of moving on, a train from the place before goes on to this one, also when there is a change on the way.
+    const left = by(item.place), before = out[out.indexOf(at) - 1]
+    // The train back from a day out doesn't bring you to a place where you already were.
+    const arrives = travels && ((there !== undefined && (d <= at.from || !at.arrive.length)) || (d <= at.from && (!left || left === before)))
     // The end of something that began in the same place is told in its own line.
     if (entry.part === 'start' || !(at.arrive.some((e) => e.item === item) || at.things.some((e) => e.item === item))) (arrives ? at.arrive : at.things).push(entry)
     for (const x of item.kind === 'car' && item.endDate ? dayRange(d, item.endDate) : [d]) busy.get(at)!.add(x)

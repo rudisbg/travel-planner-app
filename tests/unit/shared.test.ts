@@ -15,7 +15,7 @@ let n = 0
 export const item = (over: Partial<Item>): Item => ({
   id: 'i' + ++n, tripId: 't1', kind: 'activity', title: 'Thing', booked: false, startDate: null, startTime: null,
   endDate: null, endTime: null, startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '',
-  link: '', price: null, currency: 'EUR', basis: over.kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: '', stopId: null, tickets: [], source: 'you', batchId: null,
+  link: '', price: null, currency: 'EUR', basis: over.kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: '', category: '', subcategory: '', lat: null, lon: null, endLat: null, endLon: null, pin: '', stopId: null, tickets: [], source: 'you', batchId: null,
   createdAt: '2027-01-01T00:00:00.000Z', updatedAt: '2027-01-01T00:00:00.000Z', ...over
 })
 
@@ -145,14 +145,11 @@ describe('trip plan', () => {
   })
   it('keeps a trip of up to 8 days in one row', () => {
     expect(calendarRows(trip).map((r) => r.length)).toEqual([8])
-    expect(calendarRows(trip, true).map((r) => r.length)).toEqual([7])
   })
   it('splits a longer trip into weeks from Monday to Sunday', () => {
     // Tuesday 1 June to Monday 14 June
     const long = { startDate: '2027-06-01', endDate: '2027-06-14' }
     expect(calendarRows(long).map((r) => [r[0], r.length, r.at(-1)])).toEqual([['2027-05-31', 7, '2027-06-06'], ['2027-06-07', 7, '2027-06-13'], ['2027-06-14', 7, '2027-06-20']])
-    // The last night is Sunday, so the nights need one week less.
-    expect(calendarRows(long, true)).toHaveLength(2)
   })
 })
 

@@ -2,18 +2,21 @@ import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { categoryOf } from '../shared/categories'
 import { NO_TRANSPORT, type Transport } from '../shared/transport'
 import { MAX_PLANS } from '../shared/stays'
 import { sameName as same, type Point, type SpotFields } from '../shared/spots'
 import type {
   Batch, Item, ItemFields, Memories, Path, Photo, PlaceAt, Plan, Proposal, Removable, Settings, Snapshot, Source, Spot, Stop, StopFields, Ticket, Trail, Trip, TripFields
 } from '../shared/types'
+import { TRAVEL_KINDS } from '../shared/types'
 import {
   ITEM_CHECKS, SPOT_CHECKS, STOP_CHECKS, TRIP_CHECKS, blankItem, itemProblems, memoryProblems, settle, spotProblems, stopProblems, transportProblems, tripProblems
 } from '../shared/validate'
 import { staysAndPricesPerPerson } from './migrate-2'
 import { MAP_AND_CURRENCIES } from './migrate-3'
 import { TRANSPORT_AND_MEMORIES } from './migrate-4'
+import { pinsAndKinds } from './migrate-5'
 import { UserError } from './user-error'
 
 /** Each entry moves the database one version up. Never change one that has shipped; add a new one. */
@@ -41,7 +44,8 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
   staysAndPricesPerPerson,
   MAP_AND_CURRENCIES,
-  TRANSPORT_AND_MEMORIES
+  TRANSPORT_AND_MEMORIES,
+  pinsAndKinds
 ]
 
 const DEFAULTS: Settings = {
@@ -265,6 +269,8 @@ export class Store {
   addItem(tripId: string, fields: Partial<ItemFields>, origin: Origin = YOU, planId?: string): Item {
     this.trip(tripId)
     const full = settle({ ...blankItem(fields.kind), ...fields })
+    const guess = fields.category === undefined ? categoryOf(full) : null
+    if (guess) Object.assign(full, { category: guess.type, subcategory: guess.kind })
     refuse(itemProblems(full))
     const now = new Date().toISOString()
     const id = randomUUID()
@@ -274,11 +280,25 @@ export class Store {
   }
 
   changeItem(id: string, changes: Partial<ItemFields>): void {
-    const { stopId, tickets: _, ...next } = settle({ ...this.item(id), ...changes })
+    const old = this.item(id)
+    const { stopId, tickets: _, ...next } = settle({ ...old, ...changes })
+    // A pin belongs to the place it was found for. Another place, or another name for a pin that the app found, is looked up again.
+    const same = (a: 'lat' | 'endLat', b: 'lon' | 'endLon'): boolean => next[a] === old[a] && next[b] === old[b]
+    const travels = TRAVEL_KINDS.includes(next.kind)
+    if (same('lat', 'lon') && (next.place.trim() !== old.place.trim() || (!travels && next.pin === 'found' && next.title.trim() !== old.title.trim()) || travels !== TRAVEL_KINDS.includes(old.kind))) {
+      Object.assign(next, { lat: null, lon: null, pin: '' })
+    }
+    if (same('endLat', 'endLon') && next.endPlace.trim() !== old.endPlace.trim()) Object.assign(next, { endLat: null, endLon: null })
     refuse(itemProblems(next))
     this.update('items', id, { ...only(next, ITEM_KEYS), updatedAt: new Date().toISOString() })
     if (stopId && next.kind !== 'stay') this.update('items', id, { stopId: null })
     this.settleStay(id)
+  }
+
+  /** Remembers what was found out about where a plan is. That is not an edit, so taking back an AI file still removes it. */
+  foundItem(id: string, found: Partial<Pick<ItemFields, 'lat' | 'lon' | 'endLat' | 'endLon' | 'pin' | 'category' | 'subcategory'>>): void {
+    refuse(itemProblems({ ...this.item(id), ...found }))
+    this.update('items', id, only(found, ITEM_KEYS))
   }
 
   removeItem(id: string): void {

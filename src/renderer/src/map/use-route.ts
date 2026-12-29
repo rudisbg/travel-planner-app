@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { stretches, type Stretch } from '../../../shared/places'
 import { metersBetween, routeOf, sameName, type Point, type RouteStop } from '../../../shared/spots'
-import { NO_TRANSPORT, extrasOf, partsOf, type Extra, type Part, type Transport } from '../../../shared/transport'
+import { sameTown } from '../../../shared/names'
+import { NO_TRANSPORT, extrasOf, partsOf, type Extra, type Part, type Transport, type Way } from '../../../shared/transport'
 import type { Path, PathMode, Snapshot, Trip } from '../../../shared/types'
+import { hopsOf, type Hop } from '../../../shared/hops'
 import { useApp } from '../app-context'
 
 /** Names that were already looked for since the app started, so a name nobody knows is not asked for again and again. */
@@ -11,7 +13,10 @@ const asked = new Set<string>()
 /** A part of the trip as it is drawn on the map. */
 export interface MapWay {
   key: string
-  points: [lon: number, lat: number][] | null
+  /** One line for each train, bus or flight it takes. One that isn't known yet is left out. */
+  lines: [lon: number, lat: number][][]
+  /** On the way there or back home, of which only what lies between changes is drawn. */
+  home: boolean
   /** Nothing takes you along here yet. */
   gap: boolean
   /** How far it is and about how long it takes, when that is known. */
@@ -22,12 +27,17 @@ export interface MapWay {
 export interface TripRoute {
   list: Stretch[]
   route: RouteStop[]
+  /** Places of the trip without a night there, and where you change on the way. */
+  passing: Passing[]
   missing: string[]
   transport: Transport
   parts: Part[]
   ways: MapWay[]
   extras: Extra[]
 }
+
+/** A place on the way without a night. A change is only a small dot. */
+export interface Passing extends Point { name: string; change: boolean }
 
 type Around = Pick<TripRoute, 'list' | 'transport' | 'parts' | 'extras'>
 /** The places a trip goes through and how it gets there. */
@@ -46,7 +56,8 @@ export function useRoute(trip: Trip): TripRoute {
   const { list, parts } = around
   const places = data.places.filter((p) => p.tripId === trip.id)
   const missing = [...new Set(list.map((s) => s.name))].filter((name) => !places.some((p) => sameName(p.name, name)))
-  const names = JSON.stringify(missing)
+  const seen = trip.destinations.split(',').map((n) => n.trim()).filter((n, i, all) => n && !list.some((s) => sameName(s.name, n)) && all.findIndex((o) => sameName(o, n)) === i)
+  const names = JSON.stringify([...missing, ...seen.filter((name) => !places.some((p) => sameName(p.name, name)))])
   useEffect(() => {
     const fresh = (JSON.parse(names) as string[]).filter((name) => !asked.has(trip.id + name))
     if (!fresh.length) return
@@ -69,16 +80,22 @@ export function useRoute(trip: Trip): TripRoute {
   }, [act, say, trip.id])
 
   const at = (name: string): Point | undefined => places.find((p) => sameName(p.name, name))
-  const ways = usePaths(parts.flatMap((part) => {
-    const from = at(part.from), to = at(part.to)
-    return from && to ? [{ part, from, to }] : []
-  }))
+  const hops = parts.map((part) => hopsOf(part, at(part.from) ?? null, at(part.to) ?? null, places))
+  const ways = usePaths(parts.flatMap((part, i) => (hops[i]!.length ? [{ part, hops: hops[i]! }] : [])))
+  const passing: Passing[] = seen.flatMap((name) => { const p = at(name); return p ? [{ name, lat: p.lat, lon: p.lon, change: false }] : [] })
+  for (const [i, part] of parts.entries()) for (const hop of hops[i]!) {
+    // Where the part itself begins and ends there is a dot already.
+    for (const [name, p] of [[hop.from, hop.a], [hop.to, hop.b]] as const) {
+      if (!name || sameTown(name, part.from) || sameTown(name, part.to) || [...passing, ...list].some((o) => sameTown(o.name, name)) || passing.some((o) => metersBetween(o, p) < 1_000)) continue
+      passing.push({ name, lat: p.lat, lon: p.lon, change: true })
+    }
+  }
   const route = routeOf(list, places)
   // A trip without a list of places goes by its own name, which is not always a place.
-  return { ...around, route, missing: missing.filter((name) => !sameName(name, trip.name)), ways }
+  return { ...around, route, passing, missing: missing.filter((name) => !sameName(name, trip.name)), ways }
 }
 
-function modeOf({ way }: Part): PathMode | 'air' {
+function modeOf(way: Way | null): PathMode | 'air' {
   return way === 'flight' ? 'air' : way === 'train' ? 'rail' : way === 'boat' ? 'water' : way === 'bike' ? 'bike' : way === 'walk' ? 'foot' : 'road'
 }
 
@@ -90,10 +107,10 @@ window.addEventListener('online', () => { for (const [key, path] of known) if (!
 /** A straight line over land looks wrong between two places close by, and fine across a country. */
 const FAR = 150_000
 
-function usePaths(list: { part: Part; from: Point; to: Point }[]): MapWay[] {
+function usePaths(list: { part: Part; hops: Hop[] }[]): MapWay[] {
   const [, found] = useState(0)
   const spot = (p: Point): string => `${p.lat},${p.lon}`
-  const wanted = list.map(({ part, from, to }) => ({ part, from, to, mode: modeOf(part), key: `${modeOf(part)} ${spot(from)} ${spot(to)}` }))
+  const wanted = list.flatMap(({ hops }) => hops).map(({ a, b, way }) => ({ from: a, to: b, mode: modeOf(way), key: `${modeOf(way)} ${spot(a)} ${spot(b)}` }))
   const keys = JSON.stringify(wanted.map((w) => w.key))
   useEffect(() => {
     let gone = false
@@ -108,13 +125,19 @@ function usePaths(list: { part: Part; from: Point; to: Point }[]): MapWay[] {
     // The keys say everything that matters about the list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys])
-  return wanted.map(({ part, from, to, mode, key }): MapWay => {
+  const drawn = ({ from, to, mode, key }: typeof wanted[number]): { points: [number, number][] | null; meters: number | null; minutes: number | null } => {
     const path = known.get(key)
     const direct = metersBetween(from, to)
-    const base = { key: part.key, gap: part.state === 'gap' }
-    if (mode === 'air') return { ...base, points: arc(from, to), meters: Math.round(direct), minutes: null }
-    if (path) return { ...base, points: path.points, meters: path.meters, minutes: path.minutes }
-    return { ...base, points: path === null && direct > FAR ? [[from.lon, from.lat], [to.lon, to.lat]] : null, meters: null, minutes: null }
+    if (mode === 'air') return { points: arc(from, to), meters: Math.round(direct), minutes: null }
+    if (path) return path
+    return { points: path === null && direct > FAR ? [[from.lon, from.lat], [to.lon, to.lat]] : null, meters: null, minutes: null }
+  }
+  let next = 0
+  return list.map(({ part, hops }): MapWay => {
+    const lines = hops.map(() => drawn(wanted[next++]!))
+    const home = !part.from || !part.to
+    const sum = (key: 'meters' | 'minutes'): number | null => (home || lines.some((l) => l[key] === null) ? null : lines.reduce((n, l) => n + l[key]!, 0))
+    return { key: part.key, home, gap: part.state === 'gap', lines: lines.flatMap((l) => (l.points ? [l.points] : [])), meters: sum('meters'), minutes: lines.length > 1 ? null : sum('minutes') }
   })
 }
 

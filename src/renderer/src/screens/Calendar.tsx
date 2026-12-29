@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { dateNumber, dayRange, daysBetween, longDay, monthName, shortDay, weekday } from '../../../shared/dates'
-import { calendarRows, entriesOn, inWeeks, nightBlocks, outsideTrip, stayName } from '../../../shared/plan'
+import { categoryLine, categoryOf } from '../../../shared/categories'
+import { dayRange, longDay, shortDay } from '../../../shared/dates'
+import { entriesOn, nightBlocks, outsideTrip, stayName, type Entry } from '../../../shared/plan'
 import { money } from '../../../shared/money'
 import { parseQuickAdd } from '../../../shared/quickadd'
-import { KIND_LABEL, type Item, type Trip } from '../../../shared/types'
+import { wayOf } from '../../../shared/transport'
+import { KIND_LABEL, TRAVEL_KINDS, type Item, type Trip } from '../../../shared/types'
+import { minutesUnderway, spell, sureZones, zonesOf } from '../../../shared/where'
 import { useApp, useExchange, useTime } from '../app-context'
 import { Choices } from '../parts/controls'
 import { costLines } from '../parts/cost-text'
+import { iconOfWay } from '../parts/Icon'
+import { TripDays, useTripLine } from '../parts/TripLine'
 
 type Show = 'all' | 'booked' | 'planned'
 
 export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) {
-  const { data, editItem } = useApp()
+  const { data, editItem, go } = useApp()
   const time = useTime()
   const [show, setShow] = useState<Show>('all')
   const [picked, setPicked] = useState(openItem)
@@ -24,16 +29,32 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   const items = data.items.filter((i) => i.tripId === trip.id && (i.kind !== 'stay' || i.booked))
   const shown = items.filter((i) => show === 'all' || i.booked === (show === 'booked'))
   const current = items.find((i) => i.id === picked)
-  const rows = calendarRows(trip)
-  const columns = { '--n': rows[0]!.length } as React.CSSProperties
-  const weeks = inWeeks(trip)
-  const inTrip = (day: string): boolean => day >= trip.startDate && day <= trip.endDate
-  const month = (day: string): string => (dateNumber(day) === 1 || day === trip.startDate ? monthName(day) : '')
   const loose = shown.filter((i) => !i.startDate || (i.kind !== 'stay' && outsideTrip(trip, i) && !dayRange(trip.startDate, trip.endDate).some((d) => entriesOn([i], d).length)))
   const pick = (id: string): void => {
     setPicked(id)
     requestAnimationFrame(() => details.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
   }
+
+  // Whatever takes you further is on the line under the days, and everything else is in its day.
+  const onDay = (day: string): Entry[] => entriesOn(shown, day).filter(({ item }) => item.kind !== 'car' && !TRAVEL_KINDS.includes(item.kind))
+  const when = ({ item, part, time: at }: Entry): string => (!at ? 'Any time' : part === 'start' && item.endTime && (!item.endDate || item.endDate === item.startDate) ? `${time(at)} – ${time(item.endTime)}` : time(at))
+  const dated = shown.filter((i) => i.startDate && (i.endDate ?? i.startDate) >= trip.startDate && i.startDate <= trip.endDate)
+  const nights = nightBlocks(trip, shown).filter((b) => b.stay || show === 'all')
+  const itemOf = (id: string): Item => dated.find((i) => i.id === id)!
+  const about = (i: Item): string => [i.title, [i.startTime, i.endTime].flatMap((t) => (t ? [time(t)] : [])).join(' – ')].filter(Boolean).join(', ')
+  const line = useTripLine({
+    trip, width: 1180,
+    rides: dated.filter((i) => TRAVEL_KINDS.includes(i.kind)).map((i) => ({ key: i.id, day: i.startDate!, start: i.startTime, endDay: i.endDate ?? i.startDate!, end: i.endTime, from: i.place, to: i.endPlace, name: 'Any time' })),
+    beds: nights.map((b) => ({ key: b.from, name: b.stay ? stayName(b.stay) : 'No stay booked yet', from: b.from, to: b.to })),
+    cars: dated.filter((i) => i.kind === 'car').map((i) => ({ key: i.id, from: i.startDate!, start: i.startTime, to: i.endDate ?? i.startDate!, end: i.endTime, sure: true })),
+    ride: (id) => { const i = itemOf(id); return { icon: iconOfWay(wayOf(i.kind)), look: i.booked ? 'booked' : 'planned', label: about(i), pressed: id === picked, open: () => pick(id) } },
+    bed: (from) => {
+      const { stay } = nights.find((b) => b.from === from)!
+      return stay ? { look: 'booked', title: [stayName(stay), stay.place && stay.title].filter(Boolean).join(', '), pressed: stay.id === picked, open: () => pick(stay.id) }
+        : { look: 'none', title: 'No stay booked yet', open: () => go({ at: 'trip', id: trip.id, tab: 'stays' }) }
+    },
+    car: (id) => { const i = itemOf(id); return { look: i.booked ? 'booked' : 'planned', name: i.title, title: about(i), pressed: id === picked, open: () => pick(id) } }
+  })
 
   return (
     <div className="stack">
@@ -48,31 +69,21 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
       </div>
       {exporting && <ExportCard trip={trip} />}
 
-      <div className="card grid-card">
-        {weeks && <div className="week-days cells" style={columns}>{rows[0]!.map((d) => <div key={d}>{weekday(d)}</div>)}</div>}
-        {rows.map((days) => (
-          <div className="week" key={days[0]} style={columns}>
-            <div className="cells heads">
-              {days.map((d) => (!inTrip(d) ? <div key={d} className="outside" /> : weeks
-                ? <div key={d}><b>{dateNumber(d)}</b> {month(d)}</div>
-                : <div key={d}><b>{dateNumber(d)}</b> {weekday(d)}{dateNumber(d) === 1 && `, ${monthName(d)}`}</div>))}
-            </div>
-            <div className="cells bodies">
-              {days.map((d) => (!inTrip(d) ? <div key={d} className="outside" /> :
-                <div key={d}>
-                  {entriesOn(shown, d).map((e) => (
-                    <button key={e.item.id + e.part} className={'event' + (e.item.booked ? ' booked' : '')} aria-pressed={e.item.id === picked} onClick={() => pick(e.item.id)}>
-                      <small className="num">{e.time ? time(e.time) : 'Any time'}</small>
-                      <b>{e.title}</b>
-                    </button>
-                  ))}
-                </div>
+      <TripDays trip={trip} label="Calendar" least={128}>{(days, r) => <>
+        <div className="cells bodies">
+          {days.map((d) => (
+            <div key={d}>
+              {onDay(d).map((e) => (
+                <button key={e.item.id + e.part} className={'event' + (e.item.booked ? ' booked' : '')} aria-pressed={e.item.id === picked} onClick={() => pick(e.item.id)}>
+                  <small className="num">{when(e)}</small>
+                  <b>{e.title}</b>
+                </button>
               ))}
             </div>
-            <Nights trip={trip} days={days} items={shown} picked={picked} onPick={pick} hideGaps={show !== 'all'} />
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+        {line(r)}
+      </>}</TripDays>
 
       {loose.length > 0 && (
         <section className="card">
@@ -111,6 +122,7 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     onAdded(done.value)
   }
 
+  const guess = read?.title ? categoryOf(read) : null
   const chips: [string, string][] = !read ? [] : ([
     read.title && ['Kind', KIND_LABEL[read.kind]],
     read.title && ['Title', read.title],
@@ -119,6 +131,7 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     read.endDate && ['To', longDay(read.endDate)],
     read.endTime && ['Until', time(read.endTime)],
     (read.place || read.endPlace) && ['Place', [read.place, read.endPlace].filter(Boolean).join(' to ')],
+    guess && !(guess.type === 'food' && read.kind === 'food' && guess.kind === 'Restaurant') && ['Category', categoryLine(guess.type, guess.kind)],
     read.price !== null && ['Price', money(read.price, read.currency) + (trip.people > 1 ? ' per person' : '')],
     read.booked && ['Status', 'Booked']
   ].filter(Boolean) as [string, string][])
@@ -140,43 +153,18 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
   )
 }
 
-/** The strip under the days that shows where each night is spent. A block runs from midday to midday. */
-function Nights({ trip, days, items, picked, onPick, hideGaps }: {
-  trip: Trip; days: string[]; items: Item[]; picked?: string; onPick: (id: string) => void; hideGaps: boolean
-}) {
-  const { go } = useApp()
-  // Blocks are worked out for the whole trip and cut to this row, so one can run on into the next row.
-  const at = (day: string): number => Math.min(Math.max(daysBetween(days[0]!, day) + 0.5, 0), days.length)
-  const blocks = nightBlocks(trip, items).filter((b) => at(b.to) > at(b.from))
-  if (!blocks.length) return null
-  return (
-    <div className="nights">
-      {blocks.map((b) => {
-        const wide = at(b.to) - at(b.from)
-        const style = { left: `calc(${(at(b.from) / days.length) * 100}% + 3px)`, width: `calc(${(wide / days.length) * 100}% - 6px)` }
-        if (!b.stay) {
-          if (hideGaps) return null
-          return <button key={b.from} className="night none" style={style} onClick={() => go({ at: 'trip', id: trip.id, tab: 'stays' })}>{wide > 1 ? 'No stay booked yet' : 'No stay'}</button>
-        }
-        const stay = b.stay
-        return (
-          <button key={b.from} className="night" style={style} aria-pressed={stay.id === picked} onClick={() => onPick(stay.id)}>
-            {[stayName(stay), stay.place && stay.title].filter(Boolean).join(', ')}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
 function Details({ trip, item }: { trip: Trip; item: Item }) {
-  const { act, editItem, removeItem, say } = useApp()
+  const { act, data, editItem, removeItem, say } = useApp()
   const time = useTime()
   const cost = costLines(item, trip.people, useExchange())
   const when = (day: string | null, at: string | null): string => [day && longDay(day), at && time(at)].filter(Boolean).join(', ')
   const end = when(item.endDate === item.startDate ? null : item.endDate, item.endTime)
-  const zone = (z: string | null): string => (z && z !== trip.timeZone ? ` (${z.split('/').at(-1)!.replaceAll('_', ' ')} time)` : '')
-  const line = item.startDate ? when(item.startDate, item.startTime) + zone(item.startZone) + (end ? ` to ${end}${zone(item.endZone)}` : '') : 'No day yet'
+  const travels = TRAVEL_KINDS.includes(item.kind)
+  const places = data.places.filter((p) => p.tripId === trip.id)
+  const zones = zonesOf(item, trip, places)
+  const zone = (z: string): string => (z !== trip.timeZone || zones.start !== zones.end ? ` (${z.split('/').at(-1)!.replaceAll('_', ' ')} time)` : '')
+  const under = travels && sureZones(item, places) ? minutesUnderway(item, zones) : null
+  const line = item.startDate ? when(item.startDate, item.startTime) + (item.startTime ? zone(zones.start) : '') + (end ? ` to ${end}${item.endTime ? zone(zones.end) : ''}` : '') : 'No day yet'
   const attach = async (): Promise<void> => {
     const done = await act('attachTickets', item.id)
     if (done?.value) say({ text: done.value === 1 ? 'Ticket attached.' : `${done.value} files attached.` })
@@ -198,6 +186,8 @@ function Details({ trip, item }: { trip: Trip; item: Item }) {
       </div>
       <dl className="facts-list">
         {(item.place || item.endPlace) && <><dt>Place</dt><dd>{[item.place, item.endPlace].filter(Boolean).join(' to ')}</dd></>}
+        {under !== null && <><dt>On the way</dt><dd className="num">{spell(under)}</dd></>}
+        {item.category && <><dt>Category</dt><dd>{categoryLine(item.category, item.subcategory)}</dd></>}
         {item.reference && <><dt>Reference</dt><dd>{item.reference}</dd></>}
         {cost && <><dt>Price</dt><dd className="num">{cost.total}{cost.rest.map((r) => <small key={r}>{r}</small>)}</dd></>}
         {item.link && <><dt>Link</dt><dd><button className="link-button" onClick={() => void act('openLink', item.link)}>Open {hostOf(item.link)}</button></dd></>}

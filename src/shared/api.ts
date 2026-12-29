@@ -43,7 +43,14 @@ export interface Actions {
   findPath(mode: PathMode, from: Point, to: Point): Promise<Path | null>
   /** Suggestions for a place to stay, while somebody is typing it. */
   suggestTowns(query: string, near: Point | null): Promise<FoundPlace[]>
-  searchPlaces(query: string, near: Point | null): Promise<FoundPlace[]>
+  /** Finds a place by name. What is in view comes first, then what is close to the given places of the trip. */
+  searchPlaces(query: string, near: Point[], view: (Point & { zoom: number }) | null): Promise<FoundPlace[]>
+  /** Suggestions for where transport leaves or arrives: towns, stations and airports. */
+  suggestStops(query: string, near: Point | null): Promise<FoundPlace[]>
+  /** The place that a Google Maps link is about. */
+  openMapLink(text: string, near: Point[]): Promise<FoundPlace>
+  /** Looks up where the plans of a trip are that have a place and no spot on the map yet. */
+  findPlans(tripId: string): Promise<void>
   guessZone(name: string, destinations: string): Promise<ZoneGuess | null>
   saveTransport(tripId: string, transport: Transport): void
   /** Puts a part of the way or a rental car in the calendar as booked. */

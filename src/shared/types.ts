@@ -91,7 +91,21 @@ export interface ItemFields {
   rating: string
   /** How a stay is paid. */
   payment: Payment
+  /** What it is, for a thing to do: one of the types on the map and a kind of it. Empty when that is not clear. */
+  category: SpotType | ''
+  subcategory: string
+  /** Where it is, or where it leaves from. Null until it is known, or when it is where the place of the trip with that name is. */
+  lat: number | null
+  lon: number | null
+  /** Where it goes to. */
+  endLat: number | null
+  endLon: number | null
+  /** How a thing to do got its pin on the map. "none" is one that somebody took off. */
+  pin: PinFrom
 }
+
+export const PINS = ['', 'found', 'you', 'none'] as const
+export type PinFrom = (typeof PINS)[number]
 
 export interface Ticket {
   id: string
@@ -161,6 +175,10 @@ export interface FoundPlace {
   kind: string | null
   /** "town", "village" and so on, for a place where people live. */
   town: string | null
+  /** The web page of it, when it came from a link. */
+  link?: string
+  /** A link gave only its address, so the pin could be a little off. */
+  check?: boolean
 }
 
 export interface ZoneGuess {

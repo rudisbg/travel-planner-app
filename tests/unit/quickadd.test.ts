@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { toNumber } from '../../src/shared/money'
 import { parseQuickAdd } from '../../src/shared/quickadd'
 
 const june = { startDate: '2027-06-12', endDate: '2027-06-19' }
@@ -78,5 +79,58 @@ describe('quick add', () => {
 
   it('points out a weekday that comes up twice', () => {
     expect(read('market friday', { startDate: '2027-06-12', endDate: '2027-06-28' })).toMatchObject({ startDate: '2027-06-18', hint: expect.stringMatching(/2 times/) })
+  })
+
+  const winter = { startDate: '2026-11-24', endDate: '2026-12-03' }
+  it.each([
+    'museum 12.50€ 28.11', 'museum 12.50 € 28.11', 'museum €12.50 28.11', 'museum € 12,50 28.11', 'museum 12.50 eur 28 nov', 'museum eur 12.50 28 nov', 'museum 28 nov 12.50 eur',
+    'museum 28.11 € 12.50', 'museum 28.11 12.50€', 'museum 12.50 nov 28', 'museum 12,50 nov 28', 'museum 12.50 28.11', 'museum 28.11 12.50', 'museum 28 nov 12.50', 'museum nov 28 12,50', '12.50 museum 28/11', 'museum saturday 12.50'
+  ])('tells the price from the day: %s', (sentence) => {
+    expect(read(sentence, winter)).toMatchObject({ title: 'Museum', price: 12.5, currency: 'EUR', startDate: '2026-11-28', startTime: null, endDate: null, problem: '' })
+  })
+  it.each([
+    ['museum 12.10 nov 28', { price: 12.1, startDate: '2026-11-28' }],
+    ['museum 12.5 28.11', { price: 12.5, startDate: '2026-11-28' }],
+    ['museum 1.12', { price: null, startDate: '2026-12-01' }],
+    ['museum 28.11 1.200 eur', { price: 1200, startDate: '2026-11-28' }],
+    ['museum 28.11 €1,250.50', { price: 1250.5, startDate: '2026-11-28' }],
+    ['museum 28.11 20.00 €9', { price: 9, startDate: '2026-11-28', startTime: '20:00' }],
+    ['museum 28 nov 20.00', { price: null, startDate: '2026-11-28', startTime: '20:00' }],
+    ['museum 28 nov 10.30 €9,50', { price: 9.5, startDate: '2026-11-28', startTime: '10:30' }],
+    ['museum 28 nov 10.00 - 13.10 12.50', { price: 12.5, startDate: '2026-11-28', startTime: '10:00', endTime: '13:10' }]
+  ])('%s', (sentence, want) => {
+    expect(read(sentence, winter)).toMatchObject({ title: 'Museum', problem: '', ...want })
+  })
+  it('leaves a distance in the name', () => {
+    expect(read('hike 12,5 km 28 nov', winter)).toMatchObject({ title: 'Hike 12,5 km', price: null })
+  })
+
+  it.each([
+    '10:00 - 13:10', '10:00-13:10', 'from 10:00 to 13:10', '10.00 - 13.10', '10.00-13.10', 'from 10.00 to 13.10', '10:00 to 13.10', '10:00 – 13:10', 'between 10:00 and 13:10', '10am - 1:10pm', 'at 10.00 - 13.10'
+  ])('reads from and to times: %s', (times) => {
+    const want = { title: 'Flight to Vienna', startDate: '2026-11-28', startTime: '10:00', endDate: null, endTime: '13:10', price: null, problem: '' }
+    for (const s of [`flight to Vienna 28.11 ${times}`, `flight to Vienna ${times} 28.11`, `flight to Vienna ${times} nov 28`, `flight to Vienna 28 nov ${times}`, `flight to Vienna sat ${times}`]) {
+      expect(read(s, winter), s).toMatchObject(want)
+    }
+  })
+  it.each(['10-13', '10 - 13', '10 to 13', 'from 10 to 13', '10 till 13', '10:00-13', '10.00 to 13'])('reads whole hours: %s', (times) => {
+    const want = { title: 'Museum', startDate: '2026-11-28', startTime: '10:00', endDate: null, endTime: '13:00', price: null, problem: '' }
+    for (const s of [`museum 28.11 ${times}`, `museum ${times} 28.11`, `museum ${times} nov 28`, `museum 28 nov ${times}`, `museum ${times} €12.50 saturday`]) {
+      expect(read(s, winter), s).toMatchObject({ ...want, ...(s.includes('€') ? { price: 12.5 } : {}) })
+    }
+  })
+  it('does not take other numbers for times', () => {
+    expect(read('dinner for 2-4 people 28 nov', winter)).toMatchObject({ title: 'Dinner for 2-4 people', startTime: null })
+    expect(read('festival 27.11 - 30.11', winter)).toMatchObject({ startDate: '2026-11-27', endDate: '2026-11-30', startTime: null, price: null })
+    expect(read('festival 1.12 - 3.12', winter)).toMatchObject({ startDate: '2026-12-01', endDate: '2026-12-03', startTime: null })
+    expect(read('night bus 28.11 22-6', winter)).toMatchObject({ startTime: '22:00', endTime: '06:00', endDate: '2026-11-29' })
+    expect(read('dinner at 8 nov 28', winter)).toMatchObject({ startDate: '2026-11-28', startTime: '08:00', title: 'Dinner' })
+    expect(read('car rental 28.11 10:00 - 30.11 12:00', winter)).toMatchObject({ startDate: '2026-11-28', startTime: '10:00', endDate: '2026-11-30', endTime: '12:00' })
+  })
+})
+
+describe('amounts', () => {
+  it.each([['12.50', 12.5], ['12,50', 12.5], ['12,5', 12.5], ['1200', 1200], ['1,200', 1200], ['1.200', 1200], ['1.200,50', 1200.5], ['1,200.50', 1200.5], ['1 200,50 €', 1200.5], ['0,125', 0.125], ['', null], ['abc', NaN]])('%s', (typed, n) => {
+    expect(toNumber(typed)).toEqual(n)
   })
 })

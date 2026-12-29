@@ -200,6 +200,67 @@ describe('trips saved by version 0.2.0', () => {
   })
 })
 
+describe('trips saved by version 0.5.0', () => {
+  it('keeps every trip, stay and saved place, with the new kinds', () => {
+    store.close()
+    rmSync(join(root, 'data'), { recursive: true })
+    mkdirSync(join(root, 'data'))
+    const old = new DatabaseSync(join(root, 'data', 'trips.db'))
+    for (const step of MIGRATIONS.slice(0, 4)) typeof step === 'string' ? old.exec(step) : step(old)
+    old.exec('PRAGMA user_version = 4')
+    old.exec(`INSERT INTO trips VALUES ('t', 'Old trip', '2026-06-12', '2026-06-19', 'Bled', 2, 'Europe/Vienna', '', 'preset:hills', 'you', NULL, 'now', 'now', NULL)`)
+    const items: [id: string, kind: string][] = [['Museum of bees', 'activity'], ['Concert', 'concert'], ['Meet Anna', 'activity'], ['Flat', 'stay'], ['Train', 'train']]
+    for (const [id, kind] of items) old.prepare(`INSERT INTO items (id, tripId, kind, title, booked, startDate, endDate, place, endPlace, info, reference, link, price, basis, source, createdAt, updatedAt)
+      VALUES (?, 't', ?, ?, 1, '2026-06-12', ?, 'Bled', '', '', '', '', 12.5, 'total', 'you', 'then', 'then')`).run(id, kind, id, kind === 'stay' ? '2026-06-19' : null)
+    const spots: [name: string, type: string, kind: string][] = [
+      ['Corner', 'drinks', 'Coffee or tea'], ['Cellar', 'drinks', 'Wine'], ['Animals', 'nature', 'Zoo'], ['Roman wall', 'cultural', 'Architecture or ruins'], ['Town hall', 'cultural', 'Architecture or ruins'], ['Pier', 'swimming', 'Lake']
+    ]
+    for (const [name, type, kind] of spots) old.prepare(`INSERT INTO spots VALUES (?, 't', ?, ?, ?, 46.4, 14.1, 'note', 'https://example.com', NULL, NULL, 'you', NULL, 'then', 'then', NULL)`).run(name, name, type, kind)
+    old.exec(`INSERT INTO places VALUES ('t', 'Bled', 46.37, 14.11, 'you')`)
+    old.prepare('INSERT INTO transport VALUES (?, ?)').run('t', JSON.stringify({ legs: [], rentals: [], tickets: [{ city: 'Bled', currency: 'EUR', single: 1.3, rides: 4, passes: [], on: { '2026-06-13': { pass: 'singles', start: '2026-06-13' } }, bought: true, note: 'Ask at the kiosk' }] }))
+    old.exec(`INSERT INTO batches VALUES ('b', 'x.json', 'now', 0, 0)`)
+    old.prepare('INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?, ?)').run('p', 'b', 'now', 'change', 'spot', 'Pier', JSON.stringify({ type: 'nature', kind: 'Zoo' }))
+    old.close()
+
+    store = new Store(join(root, 'data'))
+    const { trips, spots: now, places, transport } = store.snapshot()
+    expect(trips).toHaveLength(1)
+    expect(Object.fromEntries(store.items().map((i) => [i.id, [i.category, i.subcategory, i.price, i.updatedAt]]))).toEqual({
+      'Museum of bees': ['cultural', 'Museum', 12.5, 'then'], Concert: ['entertainment', 'Concert', 12.5, 'then'], 'Meet Anna': ['', '', 12.5, 'then'], Flat: ['', '', 12.5, 'then'], Train: ['', '', 12.5, 'then']
+    })
+    expect(Object.fromEntries(now.map((s) => [s.name, [s.type, s.kind, s.note]]))).toEqual({
+      Corner: ['food', 'Café', 'note'], Cellar: ['drinks', 'Winery or wine bar', 'note'], Animals: ['nature', 'Zoo or aquarium', 'note'], 'Roman wall': ['cultural', 'Ruins', 'note'],
+      'Town hall': ['cultural', 'Architecture', 'note'], Pier: ['swimming', 'Lake', 'note']
+    })
+    expect(places).toMatchObject([{ name: 'Bled', lat: 46.37 }])
+    expect(transport.t!.tickets).toEqual([{ city: 'Bled', currency: 'EUR', single: 1.3, passes: [], on: { '2026-06-13': { pass: 'singles', start: '2026-06-13' } }, bought: true, note: 'Ask at the kiosk' }])
+    expect(readdirSync(join(root, 'data', 'before-update'))).toHaveLength(1)
+    store.decideProposal('p', true)
+    expect(store.snapshot().spots.find((s) => s.id === 'Pier')).toMatchObject({ type: 'nature', kind: 'Zoo or aquarium' })
+    store.changeSpot('Cellar', { note: 'Still works' })
+    store.saveTransport('t', transport.t!)
+  })
+})
+
+describe('where a plan is', () => {
+  it('looks it up again when the place changes, and keeps a pin put there by hand when only the name does', () => {
+    const trip = store.addTrip(TRIP)
+    const { id } = store.addItem(trip.id, { title: 'Castle', place: 'Bled' })
+    const now = () => store.items().find((i) => i.id === id)!
+    expect(now()).toMatchObject({ category: 'cultural', subcategory: 'Castle', pin: '', lat: null })
+    const before = now().updatedAt
+    store.foundItem(id, { lat: 46.4, lon: 14.1, pin: 'found' })
+    expect(now()).toMatchObject({ lat: 46.4, updatedAt: before })
+    store.changeItem(id, { title: 'Big castle' })
+    expect(now()).toMatchObject({ lat: null, pin: '' })
+    store.changeItem(id, { lat: 46.3, lon: 14, pin: 'you' })
+    store.changeItem(id, { title: 'Castle again' })
+    expect(now()).toMatchObject({ lat: 46.3, pin: 'you' })
+    store.changeItem(id, { place: 'Piran' })
+    expect(now()).toMatchObject({ lat: null, lon: null, pin: '' })
+  })
+})
+
 describe('backup', () => {
   it('restores everything, and keeps a copy of what it replaced', () => {
     const trip = store.addTrip(TRIP)
@@ -286,7 +347,7 @@ describe('transport and memories', () => {
     store.close()
     const file = join(root, 'data', 'trips.db')
     const old = new DatabaseSync(file)
-    old.exec('DROP TABLE transport; DROP TABLE memories; DROP TABLE paths; ALTER TABLE places DROP COLUMN source; PRAGMA user_version = 3')
+    old.exec('DROP TABLE transport; DROP TABLE memories; DROP TABLE paths; ALTER TABLE places DROP COLUMN source; ' + ['category', 'subcategory', 'lat', 'lon', 'endLat', 'endLon', 'pin'].map((c) => `ALTER TABLE items DROP COLUMN ${c};`).join('') + ' PRAGMA user_version = 3')
     old.close()
     store = new Store(join(root, 'data'))
     expect(store.oldPlaces(trip.id)).toMatchObject([{ name: 'Bled' }])

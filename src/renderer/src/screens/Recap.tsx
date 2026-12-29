@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { summarise } from '../../../shared/costs'
+import { inWholes, summarise } from '../../../shared/costs'
 import { daysBetween, rangeLabel, shortDay } from '../../../shared/dates'
 import { averageRating, linesOf, NO_MEMORIES, photosOf, visited, type Visited } from '../../../shared/memories'
 import { money } from '../../../shared/money'
-import { cornersOf, sameName, type RouteStop } from '../../../shared/spots'
+import { cornersOf, type RouteStop } from '../../../shared/spots'
 import type { Photo, Trip } from '../../../shared/types'
 import { coverUrl, photoUrl, useApp, useExchange } from '../app-context'
 import { MapView } from '../map/MapView'
@@ -29,7 +29,7 @@ export function Recap({ trip }: { trip: Trip }) {
   const memories = data.memories[trip.id] ?? NO_MEMORIES
   const places = visited(trip, found.list, items, memories)
   const rating = averageRating(places)
-  const costs = summarise(trip, items, ex, found.extras)
+  const costs = inWholes(summarise(trip, items, ex, found.extras))
   const days = daysBetween(trip.startDate, trip.endDate) + 1
   const photos: Look[] = places.flatMap((p) => photosOf(p.memory).map((photo) => ({ photo, name: p.name })))
   const [look, setLook] = useState<number | null>(null)
@@ -41,12 +41,8 @@ export function Recap({ trip }: { trip: Trip }) {
   }, [act, trip.id, memories.folder])
   const open = (photo: Photo): void => setLook(photos.findIndex((p) => p.photo === photo))
 
-  // A place without a night is on the map too, when the app knows where it is.
-  const others = places.filter((p) => !p.days.length).flatMap((p): RouteStop[] => {
-    const at = data.places.find((x) => x.tripId === trip.id && sameName(x.name, p.name))
-    return at ? [{ name: p.name, lat: at.lat, lon: at.lon, booked: true }] : []
-  })
-  const stops = [...found.route.map((s) => ({ ...s, booked: true })), ...others]
+  const stops = found.route.map((s): RouteStop => ({ ...s, booked: true }))
+  const dots = [...stops, ...found.passing]
   const ground = found.ways.filter((w) => w.meters && found.parts.find((p) => p.key === w.key)?.way !== 'flight')
   const byCar = ground.every((w) => ['car', 'own'].includes(found.parts.find((p) => p.key === w.key)?.way ?? ''))
   const meters = ground.reduce((sum, w) => sum + w.meters!, 0)
@@ -79,10 +75,10 @@ export function Recap({ trip }: { trip: Trip }) {
       </section>
       {empty && <section className="card row"><h2>How was it?</h2><button className="main-button push" onClick={() => go({ at: 'trip', id: trip.id, tab: 'memories' })}>Add stars, photos and a few words</button></section>}
 
-      <div className={'recap-top' + (stops.length && costs.rows.length ? '' : ' one')}>
-        {stops.length > 0 && (
-          <MapView label="Route of the trip" corners={cornersOf(stops)} padding={{ top: 56, bottom: 56, left: 90, right: 90 }} unit={data.settings.distance}>
-            <Route route={stops} ways={found.ways.map((w) => ({ ...w, gap: false }))} />
+      <div className={'recap-top' + (dots.length && costs.rows.length ? '' : ' one')}>
+        {dots.length > 0 && (
+          <MapView label="Route of the trip" corners={cornersOf(dots)} padding={{ top: 56, bottom: 56, left: 90, right: 90 }} unit={data.settings.distance}>
+            <Route route={stops} passing={found.passing} ways={found.ways.map((w) => ({ ...w, gap: false }))} />
           </MapView>
         )}
         {costs.rows.length > 0 && (

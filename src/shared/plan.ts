@@ -49,11 +49,12 @@ export interface NightBlock {
   stay: Item | null
 }
 
-/** Joins nights with the same stay, or without one, into blocks. */
+/** Joins nights with the same stay, or without one, into blocks. A night on a train or plane needs no bed. */
 export function nightBlocks(trip: Trip, items: Item[]): NightBlock[] {
   const out: NightBlock[] = []
   for (const night of tripNights(trip)) {
     const stay = stayOn(items, night)
+    if (!stay && items.some((i) => TRAVEL_KINDS.includes(i.kind) && i.startDate && i.endDate && i.startDate <= night && night < i.endDate)) continue
     const last = out.at(-1)
     if (last && last.to === night && last.stay?.id === stay?.id) last.to = addDays(night, 1)
     else out.push({ from: night, to: addDays(night, 1), stay })
@@ -66,16 +67,12 @@ type Dates = Pick<Trip, 'startDate' | 'endDate'>
 /** Whether the calendar of a trip is split into weeks. Up to 8 days fit in one row. */
 export const inWeeks = (trip: Dates): boolean => daysBetween(trip.startDate, trip.endDate) >= 8
 
-/**
- * Rows of the calendar. A longer trip gets whole weeks from Monday to Sunday, so its first and last
- * row can hold days outside the trip. With nights only, the day of going home is left out.
- */
-export function calendarRows(trip: Dates, nightsOnly = false): string[][] {
-  const last = nightsOnly ? addDays(trip.endDate, -1) : trip.endDate
-  if (!inWeeks(trip)) return [dayRange(trip.startDate, last)]
+/** Rows of the calendar. A longer trip gets whole weeks from Monday to Sunday, so its first and last row can hold days outside the trip. */
+export function calendarRows(trip: Dates): string[][] {
+  if (!inWeeks(trip)) return [dayRange(trip.startDate, trip.endDate)]
   const rows: string[][] = []
   const monday = addDays(trip.startDate, -((weekdayIndex(trip.startDate) + 6) % 7))
-  for (let day = monday; day <= last; day = addDays(day, 7)) rows.push(dayRange(day, addDays(day, 6)))
+  for (let day = monday; day <= trip.endDate; day = addDays(day, 7)) rows.push(dayRange(day, addDays(day, 6)))
   return rows
 }
 

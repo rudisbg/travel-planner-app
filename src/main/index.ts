@@ -10,8 +10,11 @@ import { toCalendarFile } from '../shared/ics'
 import { toMapFile } from '../shared/kml'
 import { CURRENCIES } from '../shared/money'
 import { stretches } from '../shared/places'
-import { metersBetween, routeOf, sameName } from '../shared/spots'
-import { PATH_MODES, type MovedPlace, type Result } from '../shared/types'
+import { metersBetween, sameName, type Point } from '../shared/spots'
+import { ACTIVITY_KINDS } from '../shared/categories'
+import { sameTown, simple } from '../shared/names'
+import { PATH_MODES, TRAVEL_KINDS, type ItemFields, type MovedPlace, type Result } from '../shared/types'
+import { planPins } from '../shared/where'
 import { isWebLink } from '../shared/validate'
 import { AiFolder } from './aifolder'
 import { backUp, restoreBackup } from './backup'
@@ -121,14 +124,18 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
     return ways.find(mode, from, to)
   },
   suggestTowns: (query, near) => geo.suggestTowns(query, near),
-  searchPlaces: (query, near) => geo.search(query, near),
+  searchPlaces: (query, near, view) => geo.search(query, near, view),
+  suggestStops: (query, near) => geo.suggestStops(query, near),
+  openMapLink: (text, near) => geo.fromLink(text, near),
+  findPlans: (tripId) => findPlans(tripId),
   guessZone: (name, destinations) => geo.guessZone(name, destinations),
   exportMap: async (tripId) => {
-    const { trips, items, plans, spots, places } = store.snapshot()
+    await soon(findPlans(tripId))
+    const { trips, items, spots } = store.snapshot()
     const trip = trips.find((t) => t.id === tripId)
     if (!trip) throw new UserError('That trip is no longer here.')
-    const list = stretches(trip, items.filter((i) => i.tripId === tripId), plans.find((p) => p.tripId === tripId))
-    const file = toMapFile(trip, spots.filter((s) => s.tripId === tripId), routeOf(list, places.filter((p) => p.tripId === tripId)))
+    const saved = spots.filter((s) => s.tripId === tripId)
+    const file = toMapFile(trip, saved, planPins(items.filter((i) => i.tripId === tripId), saved))
     const path = await askWhereToSave(trip.name, 'Save the map file', 'Map file', 'kml')
     if (!path) return null
     writeFileSync(path, file)
@@ -191,14 +198,16 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   },
 
   exportCalendar: async (tripId, bookedOnly) => {
-    const { trips, items } = store.snapshot()
+    // The time zones of a flight come from its places.
+    await soon(findPlans(tripId))
+    const { trips, items, places } = store.snapshot()
     const trip = trips.find((t) => t.id === tripId)
     if (!trip) throw new UserError('That trip is no longer here.')
     const chosen = items.filter((i) => i.tripId === tripId && i.startDate && (i.booked || (!bookedOnly && i.kind !== 'stay')))
     if (!chosen.length) throw new UserError(bookedOnly ? 'Nothing is booked yet, so there is nothing to export.' : 'Nothing has a day yet, so there is nothing to export.')
     const filePath = await askWhereToSave(trip.name, 'Save the calendar file', 'Calendar file', 'ics')
     if (!filePath) return null
-    writeFileSync(filePath, toCalendarFile(trip, chosen))
+    writeFileSync(filePath, toCalendarFile(trip, chosen, places.filter((p) => p.tripId === tripId)))
     return basename(filePath)
   },
   openGoogleImport: () => shell.openExternal(GOOGLE_IMPORT),
@@ -265,8 +274,80 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   installUpdate: () => updater.install()
 }
 
-const QUIET = new Set<string>(['load', 'version', 'findPlaces', 'recheckPlaces', 'findPath', 'suggestTowns', 'addPhoto', 'choosePhotoFolder', 'countPhotos', 'openPhotoFolder', 'searchPlaces', 'guessZone', 'exportMap', 'openGoogleMyMaps', 'refreshRates', 'openTicket', 'openLink', 'openGoogleImport', 'openDataFolder', 'openAiFolder', 'exportCalendar',
+const QUIET = new Set<string>(['load', 'version', 'findPlaces', 'recheckPlaces', 'findPlans', 'findPath', 'suggestTowns', 'suggestStops', 'openMapLink', 'addPhoto', 'choosePhotoFolder', 'countPhotos', 'openPhotoFolder', 'searchPlaces', 'guessZone', 'exportMap', 'openGoogleMyMaps', 'refreshRates', 'openTicket', 'openLink', 'openGoogleImport', 'openDataFolder', 'openAiFolder', 'exportCalendar',
   'updateState', 'checkForUpdate', 'installUpdate'])
+
+/** What was looked for since the app started, so a plan that nobody can find isn't asked for again and again. */
+const askedFor = new Set<string>()
+let searching: Promise<unknown> = Promise.resolve()
+/** Waits for a search, but not for long: a file is worth more now than complete much later. */
+const soon = (work: Promise<unknown>): Promise<unknown> => Promise.race([work.catch(() => null), new Promise((done) => setTimeout(done, 8_000))])
+
+/** Finds out where the plans of a trip are, one after the other to stay easy on the free search service. */
+function findPlans(tripId: string): Promise<void> {
+  const next = searching.then(() => lookForPlans(tripId))
+  searching = next.catch(() => null)
+  return next
+}
+async function lookForPlans(tripId: string): Promise<void> {
+  const trip = store.trips().find((t) => t.id === tripId)
+  if (!trip) return
+  let any = false
+  const keep = (id: string, before: ItemFields, found: Parameters<Store['foundItem']>[1]): void => {
+    // Somebody can have changed or removed it while the search was busy.
+    const now = store.items().find((i) => i.id === id)
+    if (!now || now.title !== before.title || now.place !== before.place || now.endPlace !== before.endPlace || now.pin !== before.pin || now.kind !== before.kind) return
+    store.foundItem(id, { ...found, ...(now.category ? { category: now.category, subcategory: now.subcategory } : {}) })
+    any = true
+  }
+  // Without internet the cities that the app knows still give a flight its time zones.
+  const stop = async (name: string, item: ItemFields): Promise<Point | null> => {
+    if (online) try { return await geo.locateStop(name, item.kind, trip.timeZone, known()) } catch (error) { if (!(error instanceof UserError)) throw error; online = false }
+    return geo.locateStop(name, item.kind, trip.timeZone, known(), false)
+  }
+  const known = () => store.places().filter((p) => p.tripId === tripId)
+  let online = true
+  for (const item of store.items().filter((i) => i.tripId === tripId)) {
+    const key = [item.id, item.kind, item.title, item.place, item.endPlace, known().length].join('|')
+    if (askedFor.has(key)) continue
+    try {
+      if (TRAVEL_KINDS.includes(item.kind)) {
+        const missing = (name: string, lat: number | null): boolean => Boolean(simple(name)) && lat === null && !known().some((t) => sameTown(t.name, name))
+        const start = missing(item.place, item.lat) ? await stop(item.place, item) : null
+        if (start) keep(item.id, item, { lat: start.lat, lon: start.lon })
+        const end = missing(item.endPlace, item.endLat) ? await stop(item.endPlace, item) : null
+        if (end) keep(item.id, item, { endLat: end.lat, endLon: end.lon })
+      } else if (online && ACTIVITY_KINDS.includes(item.kind) && item.lat === null && !item.pin && simple(item.place)) {
+        const { spots } = store.snapshot()
+        const mine = spots.filter((s) => s.tripId === tripId)
+        if (mine.some((s) => s.itemId === item.id)) continue
+        const saved = mine.find((s) => simple(s.name) === simple(item.title) || simple(s.name) === simple(item.place))
+        if (saved) keep(item.id, item, { lat: saved.lat, lon: saved.lon, pin: 'found', category: saved.type, subcategory: saved.kind })
+        else {
+          const slept = placeOn(tripId, item.startDate)
+          const at = await geo.locatePlan(item.title, item.place, [...(slept ? [slept] : []), ...known()], known())
+          if (at) keep(item.id, item, { lat: at.lat, lon: at.lon, pin: 'found', ...(at.type ? { category: at.type, subcategory: at.kind ?? 'Other' } : {}) })
+        }
+      }
+      if (online) askedFor.add(key)
+    } catch (error) {
+      // Without internet this waits for the next time.
+      if (error instanceof UserError) { online = false; continue }
+      console.error('Could not look up where a plan is.', error)
+      askedFor.add(key)
+    }
+  }
+  if (any) changed()
+}
+/** Where the trip sleeps on a day. */
+function placeOn(tripId: string, day: string | null): Point | null {
+  const { trips, items, plans, places } = store.snapshot()
+  const trip = trips.find((t) => t.id === tripId)
+  if (!trip || !day) return null
+  const list = stretches(trip, items.filter((i) => i.tripId === tripId), plans.find((p) => p.tripId === tripId))
+  const there = list.find((s) => s.from <= day && day < s.to) ?? list.at(-1)
+  return places.find((p) => p.tripId === tripId && there && sameName(p.name, there.name)) ?? null
+}
 
 const photoFolder = (tripId: string): string | null => store.snapshot().memories[tripId]?.folder ?? null
 

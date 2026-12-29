@@ -1,6 +1,7 @@
 import { addDays, shortDay, zonedInstant } from './dates'
 import { stayName } from './plan'
-import { KIND_LABEL, type Item, type Trip } from './types'
+import { KIND_LABEL, type Item, type PlaceAt, type Trip } from './types'
+import { zonesOf } from './where'
 
 const escape = (s: string): string => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
 const utc = (d: Date): string => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')
@@ -19,13 +20,14 @@ function fold(line: string): string {
   return [...out, row].join('\r\n')
 }
 
-function event(trip: Trip, item: Item): string[] {
+function event(trip: Trip, item: Item, places: PlaceAt[]): string[] {
   const lines = ['BEGIN:VEVENT', `UID:${item.id}@travel-planner`, `DTSTAMP:${utc(new Date(item.updatedAt))}`]
   const start = item.startDate!
   if (item.startTime && item.kind !== 'stay') {
-    const from = zonedInstant(start, item.startTime, item.startZone ?? trip.timeZone)
+    const zone = zonesOf(item, trip, places)
+    const from = zonedInstant(start, item.startTime, zone.start)
     // A rental or a festival can last for days. The end only counts when its time is known.
-    let to = item.endTime ? zonedInstant(item.endDate ?? start, item.endTime, item.endZone ?? trip.timeZone) : null
+    let to = item.endTime ? zonedInstant(item.endDate ?? start, item.endTime, zone.end) : null
     if (!to || to <= from) to = new Date(from.getTime() + 3_600_000)
     lines.push(`DTSTART:${utc(from)}`, `DTEND:${utc(to)}`)
   } else {
@@ -49,10 +51,10 @@ function event(trip: Trip, item: Item): string[] {
 }
 
 /** The trip as a calendar file that Google Calendar can import. Items without a day are left out. */
-export function toCalendarFile(trip: Trip, items: Item[]): string {
+export function toCalendarFile(trip: Trip, items: Item[], places: PlaceAt[] = []): string {
   return [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Travel planner//EN', 'CALSCALE:GREGORIAN',
-    ...items.filter((i) => i.startDate).flatMap((i) => event(trip, i)),
+    ...items.filter((i) => i.startDate).flatMap((i) => event(trip, i, places)),
     'END:VCALENDAR', ''
   ].map(fold).join('\r\n')
 }

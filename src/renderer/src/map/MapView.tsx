@@ -13,6 +13,10 @@ export const useMap = (): Drawn => useDrawn().map
 /** Where each map was last looked at, so it is still there after a visit to another tab. */
 const lastView = new Map<string, { center: [number, number]; zoom: number }>()
 
+/** What each of those maps shows now, for a search that starts with what is in view. */
+const inView = new Map<string, Point & { zoom: number }>()
+export const viewOf = (remember: string): (Point & { zoom: number }) | null => inView.get(remember) ?? null
+
 /**
  * A map of the world. What goes on it are its children: Mark, Lines and anything that uses useMap. Without "remember" it
  * is a picture that always shows everything between the corners.
@@ -47,6 +51,9 @@ export function MapView({ label, corners, padding, remember, unit, className = '
         return
       }
       const drawing = map
+      const look = (): void => { if (remember !== undefined) inView.set(remember, { lat: drawing.getCenter().lat, lon: drawing.getCenter().wrap().lng, zoom: drawing.getZoom() }) }
+      look()
+      drawing.on('moveend', look)
       drawing.on('style.load', () => { if (!gone) setDrawn({ map: drawing, engine }) })
       // On a small picture the full credits would cover the route, so they wait behind their button.
       if (!moving) drawing.once('idle', () => {

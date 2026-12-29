@@ -89,8 +89,10 @@ the person can undo them. Changes and removals wait until the person approves th
 | `title` | Needed. |
 | `booked` | `true` only when it is really paid for or reserved. Ideas are `false`, which is what you get if you leave it out. |
 | `startDate`, `startTime`, `endDate`, `endTime` | `YYYY-MM-DD` and 24-hour `HH:MM`. They must fall inside the trip. Leave them out for an idea without a day. A stay's `endDate` is the day of leaving. |
-| `startZone`, `endZone` | Only when they differ from the trip's time zone, such as a flight's departure. |
-| `place`, `endPlace` | Where it is, or where it goes from and to. |
+| `startZone`, `endZone` | The app takes them from `place` and `endPlace`. Give them only when a place is hard to find by its name. Times are always the local time there, as on the ticket. |
+| `place`, `endPlace` | Where it is, or where it goes from and to. For a change of train add each train as its own item. |
+| `lat`, `lon`, `endLat`, `endLon` | Where `place` and `endPlace` are, in degrees. Leave them out when you are not sure, and the app looks for the place by its name. |
+| `category`, `subcategory` | What a thing to do is: a `category` and `kind` from the spot fields below. The app works it out from the title when you leave it out. |
 | `price` | A number. For one person, unless `basis` says something else. |
 | `currency` | The currency of `price` and `deposit`, such as `JPY`. Euros when left out. |
 | `basis` | For a car or a ticket: `person` or `total` (for the whole group). `person` when left out. For a stay, what `price` covers: `total` (the whole stay for everyone), `person` (the whole stay for one person) or `night` (one night for everyone). Give the price as you found it. The app works out the rest. |
@@ -123,7 +125,7 @@ Spots are places on the trip's map: things to see, eat or do. Use an item instea
 | Field | Meaning |
 | --- | --- |
 | `trip`, `name` | Needed. |
-| `category`, `kind` | Needed, and one of these pairs. `nature`: `Viewpoint`, `Hike`, `Waterfall`, `Zoo`, `Other`. `food`: `Restaurant`, `Café`, `Street food`, `Other`. `drinks`: `Bar`, `Pub`, `Wine`, `Coffee or tea`, `Other`. `cultural`: `Museum`, `Theatre`, `Architecture or ruins`, `Other`. `swimming`: `Lake`, `Beach`, `River`, `Other`. `shop`: `Market`, `Groceries`, `Clothes`, `Souvenirs`, `Other`. |
+| `category`, `kind` | Needed, and one of these pairs. `nature`: `Viewpoint`, `Hike`, `Waterfall`, `Gorge`, `Cave`, `National park`, `Park or garden`, `Zoo or aquarium`, `Other`. `adventure`: `Climbing or via ferrata`, `Kayak or rafting`, `Cycling`, `Skiing`, `Zipline or ropes course`, `Other`. `food`: `Restaurant`, `Café`, `Street food`, `Bakery`, `Dessert or ice cream`, `Other`. `drinks`: `Bar`, `Pub`, `Brewery`, `Winery or wine bar`, `Other`. `cultural`: `Museum`, `Gallery`, `Theatre`, `Castle`, `Church or temple`, `Old town`, `Architecture`, `Ruins`, `Other`. `entertainment`: `Concert`, `Festival`, `Theme park`, `Arcade`, `Sports event`, `Cinema`, `Nightclub`, `Other`. `swimming`: `Lake`, `Beach`, `River`, `Natural pool`, `Snorkelling or diving`, `Pool or water park`, `Other`. `relax`: `Spa or sauna`, `Hot spring`, `Other`. `shop`: `Market`, `Groceries`, `Clothes`, `Souvenirs`, `Other`. |
 | `lat`, `lon` | Needed, in degrees, such as `41.1469` and `-8.6236`. Look them up, because a wrong place on the map is worse than none. |
 | `note`, `link` | Free text, and a web address starting with `https://`. |
 

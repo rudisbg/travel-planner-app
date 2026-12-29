@@ -3,16 +3,28 @@ import type { PlaceAt, Trail } from './types'
 
 /** What can be saved on the map, with the kinds of each type. The first kind is the one a new place starts with. */
 export const SPOT_TYPES = {
-  nature: { label: 'Nature', kinds: ['Viewpoint', 'Hike', 'Waterfall', 'Zoo', 'Other'] },
-  food: { label: 'Food', kinds: ['Restaurant', 'Café', 'Street food', 'Other'] },
-  drinks: { label: 'Drinks', kinds: ['Bar', 'Pub', 'Wine', 'Coffee or tea', 'Other'] },
-  cultural: { label: 'Cultural', kinds: ['Museum', 'Theatre', 'Architecture or ruins', 'Other'] },
-  swimming: { label: 'Swimming', kinds: ['Lake', 'Beach', 'River', 'Other'] },
+  nature: { label: 'Nature', kinds: ['Viewpoint', 'Hike', 'Waterfall', 'Gorge', 'Cave', 'National park', 'Park or garden', 'Zoo or aquarium', 'Other'] },
+  adventure: { label: 'Adventure', kinds: ['Climbing or via ferrata', 'Kayak or rafting', 'Cycling', 'Skiing', 'Zipline or ropes course', 'Other'] },
+  food: { label: 'Food', kinds: ['Restaurant', 'Café', 'Street food', 'Bakery', 'Dessert or ice cream', 'Other'] },
+  drinks: { label: 'Drinks', kinds: ['Bar', 'Pub', 'Brewery', 'Winery or wine bar', 'Other'] },
+  cultural: { label: 'Cultural', kinds: ['Museum', 'Gallery', 'Theatre', 'Castle', 'Church or temple', 'Old town', 'Architecture', 'Ruins', 'Other'] },
+  entertainment: { label: 'Entertainment', kinds: ['Concert', 'Festival', 'Theme park', 'Arcade', 'Sports event', 'Cinema', 'Nightclub', 'Other'] },
+  swimming: { label: 'Swimming', kinds: ['Lake', 'Beach', 'River', 'Natural pool', 'Snorkelling or diving', 'Pool or water park', 'Other'] },
+  relax: { label: 'Relax', kinds: ['Spa or sauna', 'Hot spring', 'Other'] },
   shop: { label: 'Shop', kinds: ['Market', 'Groceries', 'Clothes', 'Souvenirs', 'Other'] }
 } as const
 export type SpotType = keyof typeof SPOT_TYPES
 export const SPOT_TYPE_NAMES = Object.keys(SPOT_TYPES) as SpotType[]
 export const kindsOf = (type: SpotType): readonly string[] => SPOT_TYPES[type].kinds
+
+/** Kinds that had another name before version 0.5.1, for places saved back then and for an AI that still uses them. */
+export function newKind(type: string, kind: string, name: string): { type: string; kind: string } {
+  if (type === 'nature' && kind === 'Zoo') return { type, kind: 'Zoo or aquarium' }
+  if (type === 'drinks' && kind === 'Wine') return { type, kind: 'Winery or wine bar' }
+  if (type === 'drinks' && kind === 'Coffee or tea') return { type: 'food', kind: 'Café' }
+  if (type === 'cultural' && kind === 'Architecture or ruins') return { type, kind: /ruin|roman\b|romans\b|ancient/i.test(name) ? 'Ruins' : 'Architecture' }
+  return { type, kind }
+}
 
 /** Fields of a saved place that can be edited. */
 export interface SpotFields {

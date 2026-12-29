@@ -1,5 +1,5 @@
 import { addDays, dateStyle, dayRange, daysBetween, isDay, longDay, rangeLabel, shortDay, toDay, weekdayIndex } from './dates'
-import { CURRENCIES, money } from './money'
+import { CURRENCIES, money, toNumber } from './money'
 import { TRAVEL_KINDS as TRAVEL, type ItemFields, type Kind, type Trip } from './types'
 
 export interface QuickAdd {
@@ -30,7 +30,8 @@ const rx = (body: string, flags = 'iu'): RegExp => new RegExp(L + '(?:' + body +
 
 const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?'
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
-const DATE = '(\\d{1,2})(?:st|nd|rd|th)?(?![:\\d])'
+// Not the end of an amount such as 12.28, and not the start of one or of a time.
+const DATE = '(?<!\\d[.,:])(\\d{1,2})(?:st|nd|rd|th)?(?![:\\d]|[.,]\\d)'
 const YEAR = '(?:,?\\s+(20\\d{2})(?!:))?'
 const TO = '\\s*(?:-|–|to|until|till)\\s*'
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
@@ -56,7 +57,35 @@ const either = (body: string): string => body.replace(/(?<!\\)[a-z]/g, (c) => `[
 const ALSO_WORDS = ['ALL', 'TRY', 'MAD', 'COP', 'PEN', 'CAD']
 const CODE = [...ALSO_WORDS, either([...CURRENCIES.filter((c) => !ALSO_WORDS.includes(c)).map((c) => c.toLowerCase()), 'euros?', 'yen', 'pounds', 'dollars'].join('|'))].join('|')
 
-interface Token { at: number; end: number; days?: string[]; time?: string; weekday?: number }
+interface Token { at: number; end: number; days?: string[]; time?: string; endTime?: string; weekday?: number }
+
+interface PriceAt { at: number; end: number; price: number; currency: string; daily: boolean }
+
+const AMOUNT = '(?<!\\d[.,:])(\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?![.,]?\\d)'
+const PER = either('(?:\\s*(each|pp|a head|(?:per|a|/)\\s*(?:person|day)))?')
+// Signs that touch the amount come first, then "12.50 eur", then "eur 12.50".
+const PRICES: [RegExp, sign: number, amount: number][] = [
+  [new RegExp(`([€£$¥])${AMOUNT}${PER}${R}`, 'gu'), 1, 2],
+  [new RegExp(`${L}${AMOUNT}([€£$¥])${PER}`, 'gu'), 2, 1],
+  [new RegExp(`${L}${AMOUNT}\\s?([€£$¥]|(?:${CODE})${R})${PER}`, 'gu'), 2, 1],
+  [new RegExp(`([€£$¥]|${L}(?:${CODE}))\\s?${AMOUNT}${PER}${R}`, 'gu'), 1, 2]
+]
+// A decimal without a sign, unless it is a distance or such.
+const BARE = new RegExp(`${L}(?<!\\d[.,:]|\\bat\\s)(\\d+[.,]\\d{1,2})(?![.,:]?\\d|\\s?(?:${either('km|kms|m|mi|miles?|k|kg|h|hrs?|hours?|min|minutes?|l|am|pm')})${R}|\\s?%)`, 'gu')
+
+/** Everything in the sentence that could be the price, the likeliest first. */
+function pricesIn(text: string, currency: string): (PriceAt | null)[] {
+  const signed: PriceAt[] = PRICES.flatMap(([re, sign, amount]) => [...text.matchAll(re)].map((m) => {
+    const code = m[sign]!
+    return { at: m.index, end: m.index + m[0].length, price: toNumber(m[amount]!)!, currency: SIGNS[code.toLowerCase()] ?? code.toUpperCase(), daily: /day/i.test(m[3] ?? '') }
+  }))
+  if (signed.length) return signed
+  // Nobody writes the cents of a whole price, so "20.00" is a time.
+  // One side of "10.00 - 13.10" isn't a price either.
+  const joined = (m: RegExpMatchArray): boolean => new RegExp(`\\d${TO}$`, 'iu').test(text.slice(0, m.index)) || new RegExp(`^${TO}\\d`, 'iu').test(text.slice(m.index! + m[0].length))
+  const bare = [...text.matchAll(BARE)].filter((m) => !/^([01]?\d|2[0-3])\.00$/.test(m[1]!) && !joined(m))
+  return [null, ...bare.map((m) => ({ at: m.index, end: m.index + m[0].length, price: Number(m[1]!.replace(',', '.')), currency, daily: false }))]
+}
 
 /**
  * Reads one sentence such as "concert nov 22 20:00" into a booking for a trip.
@@ -64,41 +93,36 @@ interface Token { at: number; end: number; days?: string[]; time?: string; weekd
  */
 export function parseQuickAdd(raw: string, trip: TripDates, currency = 'EUR'): QuickAdd | null {
   if (!raw.trim()) return null
-  let text = ' ' + raw.trim().replace(/\s+/g, ' ') + ' '
+  const text = ' ' + raw.trim().replace(/\s+/g, ' ') + ' '
+  // An amount such as 12.10 can also be a day. The reading that puts the plan inside the trip is the right one.
+  const fits = (r: QuickAdd): number => (!r.startDate ? 0 : r.startDate >= trip.startDate && r.startDate <= trip.endDate ? 4 : 1) - (/(?:^|\s)\d+[.,]\d{1,2}(?:\s|$)/.test(r.title) ? 1 : 0)
+  return pricesIn(text, currency).map((price) => readWith(text, price, trip, currency)).reduce((best, next) => (fits(next) > fits(best) ? next : best))
+}
+
+function readWith(sentence: string, price: PriceAt | null, trip: TripDates, currency: string): QuickAdd {
+  let text = price ? sentence.slice(0, price.at) + ' ' + sentence.slice(price.end) : sentence
   const out: QuickAdd = {
     kind: 'activity', title: '', booked: false, startDate: null, startTime: null, endDate: null, endTime: null,
-    place: '', endPlace: '', price: null, currency, problem: '', hint: ''
+    place: '', endPlace: '', price: price?.price ?? null, currency: price?.currency ?? currency, problem: '', hint: ''
   }
-  /** Runs fn on the first match and cuts it out, unless fn returns false. */
-  const take = (re: RegExp, fn: (m: RegExpMatchArray) => boolean | void): void => {
+  /** Runs fn on the first match and cuts it out. */
+  const take = (re: RegExp, fn: (m: RegExpMatchArray) => void): void => {
     const m = text.match(re)
-    if (m && fn(m) !== false) text = text.replace(m[0], ' ')
+    if (m) { fn(m); text = text.replace(m[0], ' ') }
   }
-
-  const kindOf = (s: string): Kind => KIND_WORDS.find(([re]) => re.test(s))?.[1] ?? 'activity'
-  let daily = false
-  const per = either('(?:\\s*(each|pp|a head|(?:per|a|/)\\s*(?:person|day)))?')
-  const amount = '(\\d+(?:[.,]\\d{1,2})?)'
-  const setPrice = (n: string, sign: string, unit?: string): void => {
-    out.price = Number(n.replace(',', '.'))
-    out.currency = SIGNS[sign.toLowerCase()] ?? sign.toUpperCase()
-    daily = /day/i.test(unit ?? '')
-  }
-  take(new RegExp(`(?:([€£$¥])|${L}(${CODE}))\\s?${amount}${per}${R}`, 'u'), (m) => setPrice(m[3]!, (m[1] ?? m[2])!, m[4]))
-  if (out.price === null) take(new RegExp(`${L}${amount}\\s?(?:([€£$¥])|(${CODE})${R})${per}`, 'u'), (m) => setPrice(m[1]!, (m[2] ?? m[3])!, m[4]))
 
   let nights = 0
   take(rx('(?:for\\s+)?(\\d{1,2})\\s*nights?'), (m) => { nights = Number(m[1]) })
   take(rx('(?:already\\s+)?booked'), () => { out.booked = true })
 
-  const tokens = findTokens(text, trip)
+  const tokens = findTokens(text, trip, price !== null)
   text = placeTokens(text, tokens, trip, out)
   if (nights && out.startDate && !out.endDate) out.endDate = addDays(out.startDate, nights)
   if (out.endTime && out.startTime && !out.endDate && out.startDate && out.endTime < out.startTime) out.endDate = addDays(out.startDate, 1)
 
   text = text.replace(/\s+/g, ' ').trim().replace(/^[\s,-]+|[\s,-]+$/g, '').replace(/\s(?:at|on|for|from|in)$/iu, '')
-  out.kind = kindOf(text)
-  if (daily && out.price !== null) {
+  out.kind = KIND_WORDS.find(([re]) => re.test(text))?.[1] ?? 'activity'
+  if (price?.daily && out.price !== null) {
     const days = rentalDays(out)
     out.hint = `${money(out.price, out.currency)} a day for ${days} ${days === 1 ? 'day' : 'days'}.`
     out.price = Math.round(out.price * days * 100) / 100
@@ -131,46 +155,93 @@ function readPlaces(text: string, out: QuickAdd): void {
   if (at) out.place = capital(at[1]!)
 }
 
+const HOUR = '([01]?\\d|2[0-3])'
+const CLOCK = `(?<!\\d[.,:])${HOUR}(?:([:.])([0-5]\\d))?\\s?(am|pm)?(?![.,:]?\\d)`
+// "10-13" after or before one of these is not a time, as in "for 2-4 people".
+const NOT_BEFORE = /(?:for|days?|gate|room|seats?|platform|track|bus|tram|line|route|no\.?|nr\.?|number|ages?|level|part|terminal|chapter)\s$/iu
+const NOT_AFTER = /^\s?(?:people|persons?|pax|adults?|kids?|children|friends?|km|kms|m|mi|miles?|kg|h|hrs?|hours?|min|minutes?|days?|nights?|times|euros?|%|[€£$¥])(?![\p{L}\d])/iu
+const clock = (h: string, m = '00', half = ''): string | null => {
+  if (!half) return `${h.padStart(2, '0')}:${m}`
+  const n = Number(h)
+  return n < 1 || n > 12 ? null : `${String((n % 12) + (half.toLowerCase() === 'pm' ? 12 : 0)).padStart(2, '0')}:${m}`
+}
+
 /** Finds every day and time, left to right. */
-function findTokens(text: string, trip: TripDates): Token[] {
+function findTokens(text: string, trip: TripDates, priced: boolean): Token[] {
   const found: Token[] = []
-  const scan = (re: RegExp, fn: (m: RegExpMatchArray) => Omit<Token, 'at' | 'end'> | null): void => {
+  type Read = Omit<Token, 'at' | 'end'>
+  const scan = (re: RegExp, fn: (m: RegExpMatchArray) => Read | (Read & { from: number; to: number }) | null): void => {
     for (const m of text.matchAll(new RegExp(re.source, re.flags + 'g'))) {
       const at = m.index!, end = at + m[0].length
-      if (found.some((f) => at < f.end && f.at < end)) continue
       const token = fn(m)
-      if (token) found.push({ ...token, at, end })
+      if (!token) continue
+      const whole = 'from' in token ? { at: token.from, end: token.to } : { at, end }
+      if (!found.some((f) => whole.at < f.end && f.at < whole.end)) found.push({ days: token.days, time: token.time, endTime: token.endTime, weekday: token.weekday, ...whole })
     }
   }
   const day = (d: string, month: number, year?: string): string | null => resolveDay(Number(d), month, year ? Number(year) : null, trip)
-  const single = (d: string | null): Omit<Token, 'at' | 'end'> | null => (d ? { days: [d] } : null)
-  const pair = (a: string | null, b: string | null): Omit<Token, 'at' | 'end'> | null => (a && b ? { days: [a, b] } : null)
+  const single = (d: string | null): Read | null => (d ? { days: [d] } : null)
+  const pair = (a: string | null, b: string | null): Read | null => (a && b ? { days: [a, b] } : null)
   const month = (name: string): number => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1
+  const inside = (d: string | null | undefined): boolean => Boolean(d && d >= trip.startDate && d <= trip.endDate)
+  const monthFirst = dateStyle().order === 'mdy'
+  const dotted = (a: string, b: string, year?: string): string | null => (monthFirst ? day(b, Number(a), year) : day(a, Number(b), year))
 
   scan(rx('(20\\d{2}-\\d{2}-\\d{2})'), (m) => (isDay(m[1]) ? { days: [m[1]] } : null))
-  // "at 19.30" is a time, while "19.10" on its own is a day.
-  scan(rx('at\\s+([01]?\\d|2[0-3])[.]([0-5]\\d)'), (m) => ({ time: `${m[1]!.padStart(2, '0')}:${m[2]}` }))
-  scan(rx('(\\d{1,2})(?::([0-5]\\d))?\\s?(am|pm)'), (m) => {
-    const h = Number(m[1])
-    if (h < 1 || h > 12) return null
-    return { time: `${String((h % 12) + (m[3]!.toLowerCase() === 'pm' ? 12 : 0)).padStart(2, '0')}:${m[2] ?? '00'}` }
+  // "28 nov 10-13" and "at 8 jun 14" both have a number on each side of the month. The day inside the trip wins, or else the first.
+  scan(rx(`(?:${DATE}${TO})?${DATE}\\s+(?:of\\s+)?${MONTH}(?=(\\s+)${DATE}(?:${TO}${DATE})?)`), (m) => {
+    const first = [m[1], m[2]].flatMap((d) => (d ? [day(d, month(m[3]!))] : []))
+    const second = day(m[5]!, month(m[3]!))
+    if (first.every((d) => !inside(d)) && inside(second)) {
+      const from = m.index! + m[0].lastIndexOf(m[3]!)
+      const to = m.index! + m[0].length + m[4]!.length
+      const last = m[6] ? day(m[6], month(m[3]!)) : null
+      const rest = text.slice(to).match(new RegExp(`^${m[5]}(?:st|nd|rd|th)?${last ? `${TO}${m[6]}(?:st|nd|rd|th)?` : ''}`, 'iu'))
+      return { days: last ? [second!, last] : [second!], from, to: to + (rest?.[0].length ?? 0) }
+    }
+    return first.length > 1 ? pair(first[0]!, first[1]!) : single(first[0] ?? null)
   })
-  scan(rx('([01]?\\d|2[0-3]):([0-5]\\d)'), (m) => ({ time: `${m[1]!.padStart(2, '0')}:${m[2]}` }))
+  // "at 19.30" is a time, while "19.10" on its own is a day.
+  scan(rx(`at\\s+${HOUR}[.]([0-5]\\d)(?!${TO}\\d)`), (m) => ({ time: clock(m[1]!, m[2])! }))
   scan(rx(`${MONTH}\\s+${DATE}${TO}${DATE}${YEAR}`), (m) => pair(day(m[2]!, month(m[1]!), m[4]), day(m[3]!, month(m[1]!), m[4])))
   scan(rx(`${DATE}${TO}${DATE}\\s+${MONTH}${YEAR}`), (m) => pair(day(m[1]!, month(m[3]!), m[4]), day(m[2]!, month(m[3]!), m[4])))
   scan(rx(`${MONTH}\\s+${DATE}${YEAR}`), (m) => single(day(m[2]!, month(m[1]!), m[3])))
   scan(rx(`${DATE}\\s+(?:of\\s+)?${MONTH}${YEAR}`), (m) => single(day(m[1]!, month(m[2]!), m[3])))
-  const monthFirst = dateStyle().order === 'mdy'
-  scan(rx('(\\d{1,2})[./](\\d{1,2})(?:[./](20\\d{2}))?\\.?'), (m) => single(monthFirst ? day(m[2]!, Number(m[1]), m[3]) : day(m[1]!, Number(m[2]), m[3])))
+
+  // From one time to another, such as 10:00-13:10, 10.00 - 13.10, "from 10 to 13" or 10-13.
+  scan(rx(`(?:(from|between|at)\\s+)?${CLOCK}(?:\\s*(?:-|–|to|until|till)\\s*|\\s+and\\s+)${CLOCK}`), (m) => {
+    const [whole, word, h1, mark1, m1, half1, h2, mark2, m2, half2] = m
+    const and = /\d\s+and\s/iu.test(whole)
+    if (and && !/between/i.test(word ?? '')) return null
+    const start = clock(h1!, m1, half1 || (half2 && !mark1 && Number(h1) <= Number(h2) ? half2 : '')), end = clock(h2!, m2, half2)
+    if (!start || !end || start === end) return null
+    const read = { time: start, endTime: end }
+    if (mark1 === ':' && mark2 === ':') return read
+    // A number with a point can still be a day of the trip, as in 12.06 - 15.06 or 10:00 - 15.06 12:00.
+    const dayAt = (mark: string | undefined, h: string, min?: string): string | null => (mark === '.' && min ? dotted(h, min) : null)
+    const a = dayAt(mark1, h1!, m1), b = dayAt(mark2, h2!, m2)
+    if (inside(a) || inside(b)) return null
+    if (mark1 === ':' || mark2 === ':' || half1 || half2) return read
+    const others = text.slice(0, m.index!) + ' '.repeat(whole.length) + text.slice(m.index! + whole.length)
+    const other = found.some((f) => f.days) || /(?:sun|mon|tues?|wed|thu|fri|sat)/iu.test(others) || rx('day\\s+\\d').test(others) || [...others.matchAll(/(?<![\d.])(\d{1,2})[./](\d{1,2})(?!\d)/g)].some((d) => inside(dotted(d[1]!, d[2]!)))
+    if (mark1 || mark2) return other || (!a && !b) ? read : null
+    if (!word && (!other || NOT_BEFORE.test(text.slice(0, m.index!)) || NOT_AFTER.test(text.slice(m.index! + whole.length)))) return null
+    return NOT_AFTER.test(text.slice(m.index! + whole.length)) ? null : read
+  })
+  scan(rx('(\\d{1,2})(?::([0-5]\\d))?\\s?(am|pm)'), (m) => { const time = clock(m[1]!, m[2], m[3]); return time ? { time } : null })
+  scan(rx(`${HOUR}:([0-5]\\d)`), (m) => ({ time: clock(m[1]!, m[2])! }))
+  scan(rx('(\\d{1,2})[./](\\d{1,2})(?:[./](20\\d{2}))?\\.?'), (m) => single(dotted(m[1]!, m[2]!, m[3])))
   // A price is never written like this, but a range of days such as "14-06" could be.
   if (dateStyle().order === 'ymd') scan(rx('(\\d{2})-(\\d{2})'), (m) => single(day(m[2]!, Number(m[1]))))
   scan(rx('day\\s+(\\d{1,2})'), (m) => (Number(m[1]) > 0 ? { days: [addDays(trip.startDate, Number(m[1]) - 1)] } : null))
   if (!found.some((f) => f.days)) {
-    const weekday = (m: RegExpMatchArray): Omit<Token, 'at' | 'end'> => ({ weekday: WEEKDAYS.indexOf(m[1]!.slice(0, 3).toLowerCase()) })
+    const weekday = (m: RegExpMatchArray): Read => ({ weekday: WEEKDAYS.indexOf(m[1]!.slice(0, 3).toLowerCase()) })
     scan(rx('(sunday|monday|tuesday|wednesday|thursday|friday|saturday)'), weekday)
     if (!found.some((f) => f.weekday !== undefined)) scan(rx('(sun|mon|tues?|wed|thu(?:rs?)?|fri|sat)'), weekday)
   }
-  if (!found.some((f) => f.time)) scan(rx('at\\s+(\\d|1\\d|2[0-3])(?=\\s|$)'), (m) => ({ time: `${m[1]!.padStart(2, '0')}:00` }))
+  if (!found.some((f) => f.time)) scan(rx('at\\s+(\\d|1\\d|2[0-3])(?=\\s|$)'), (m) => ({ time: clock(m[1]!)! }))
+  // With the day and the price known, what is left with a point in it is the time. "20.00" always is.
+  if (!found.some((f) => f.time)) scan(rx(`${HOUR}[.]${priced ? '([0-5]\\d)' : '(00)'}`), (m) => ({ time: clock(m[1]!, m[2])! }))
   return found.sort((a, b) => a.at - b.at)
 }
 
@@ -200,7 +271,7 @@ function placeTokens(text: string, tokens: Token[], trip: TripDates, out: QuickA
       else if (range && !out.endDate) out.endDate = days[0]!
       else continue
     } else if (t.time) {
-      if (!out.startTime) out.startTime = t.time
+      if (!out.startTime) { out.startTime = t.time; out.endTime = t.endTime ?? null }
       else if ((range || out.endDate) && !out.endTime) out.endTime = t.time
       else continue
     } else continue

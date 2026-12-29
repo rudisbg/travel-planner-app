@@ -1,8 +1,9 @@
+import { ACTIVITY_KINDS } from './categories'
 import { isDay, isTime, isZone } from './dates'
 import { CURRENCIES } from './money'
 import { SPOT_TYPES, SPOT_TYPE_NAMES, kindsOf, type SpotFields } from './spots'
 import { CAR_SIZES, INSURANCES, WAYS, type CityTickets, type Leg, type Offer, type Pass, type Rental, type Transport } from './transport'
-import { BASES, KINDS, LODGINGS, PAYMENTS, SHARED_KINDS, type ItemFields, type Kind, type Memories, type PlaceMemory, type StopFields, type TripFields } from './types'
+import { BASES, KINDS, LODGINGS, PAYMENTS, PINS, SHARED_KINDS, TRAVEL_KINDS, type ItemFields, type Kind, type Memories, type PlaceMemory, type StopFields, type TripFields } from './types'
 
 // One set of checks for everything that gets saved, whoever sends it: the
 // forms, the one-sentence add or a file from an AI chat.
@@ -20,6 +21,8 @@ const money: Check = (v) =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10_000_000_000 ? null : 'must be a number, 0 or more'
 const whole = (min: number, max: number): Check => (v) =>
   Number.isInteger(v) && (v as number) >= min && (v as number) <= max ? null : `must be a whole number from ${min} to ${max}`
+const between = (min: number, max: number): Check => (v) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? null : `must be a number from ${min} to ${max}`
 const oneOf = (list: readonly string[]): Check => (v) => (list.includes(v as string) ? null : `must be one of: ${list.join(', ')}`)
 const name: Check = (v) => text(200)(v) ?? ((v as string).trim() ? null : 'must not be empty')
 
@@ -43,13 +46,11 @@ export const ITEM_CHECKS: Checks<ItemFields> = {
   startZone: orNull(zone), endZone: orNull(zone),
   place: text(500), endPlace: text(500), info: text(20_000), reference: text(200), link,
   price: orNull(money), currency: oneOf(CURRENCIES), basis: oneOf(BASES), people: orNull(whole(1, 100)), deposit: orNull(money),
-  rating: text(100), payment: oneOf(PAYMENTS)
+  rating: text(100), payment: oneOf(PAYMENTS), category: oneOf(['', ...SPOT_TYPE_NAMES]), subcategory: text(60),
+  lat: orNull(between(-90, 90)), lon: orNull(between(-180, 180)), endLat: orNull(between(-90, 90)), endLon: orNull(between(-180, 180)), pin: oneOf(PINS)
 }
 
 export const STOP_CHECKS: Checks<StopFields> = { place: text(500), startDate: day, endDate: day, lodging: oneOf(LODGINGS) }
-
-const between = (min: number, max: number): Check => (v) =>
-  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? null : `must be a number from ${min} to ${max}`
 
 export const SPOT_CHECKS: Checks<SpotFields> = {
   name, type: oneOf(SPOT_TYPE_NAMES), kind: text(60), lat: between(-90, 90), lon: between(-180, 180), note: text(20_000), link
@@ -83,9 +84,11 @@ export function itemProblems(item: ItemFields): string[] {
   if (item.kind === 'stay' && item.startDate && (!item.endDate || item.endDate <= item.startDate)) {
     out.push('A stay needs the day you leave, at least one night after you arrive')
   }
-  // Places far apart can make a flight land "before" it left, so only same-zone times are compared.
+  if (item.category && !kindsOf(item.category).includes(item.subcategory)) out.push(`"subcategory" of ${item.category} must be one of: ${SPOT_TYPES[item.category].kinds.join(', ')}`)
+  // Places far apart can make a flight land "before" it left, so only times in the same zone are compared.
   const sameDay = !item.endDate || item.endDate === item.startDate
-  if (sameDay && item.startTime && item.endTime && item.endTime < item.startTime && item.startZone === item.endZone) {
+  const crosses = item.kind === 'flight' && item.place.trim() && item.endPlace.trim()
+  if (sameDay && !crosses && item.startTime && item.endTime && item.endTime < item.startTime && item.startZone === item.endZone) {
     out.push('It ends before it starts. If it ends the next day, add that day')
   }
   return out
@@ -103,10 +106,18 @@ export function spotProblems(spot: SpotFields): string[] {
   return out
 }
 
+const NOWHERE = { lat: null, lon: null, endLat: null, endLon: null, pin: '' } as const
+
 /** A stay, a car and a ticket can be priced for the group. Everything else is per person, whatever was asked for. */
 export function settle<T extends ItemFields>(item: T): T {
-  if (item.kind === 'stay') return { ...item, startTime: null, endTime: null, startZone: null, endZone: null }
-  return { ...item, basis: item.basis === 'total' && SHARED_KINDS.includes(item.kind) ? 'total' : 'person', people: null, rating: '', payment: '' }
+  if (item.kind === 'stay') return { ...item, startTime: null, endTime: null, startZone: null, endZone: null, category: '', subcategory: '', ...NOWHERE }
+  const travels = TRAVEL_KINDS.includes(item.kind), does = ACTIVITY_KINDS.includes(item.kind)
+  const category = does ? item.category : ''
+  return {
+    ...item, basis: item.basis === 'total' && SHARED_KINDS.includes(item.kind) ? 'total' : 'person', people: null, rating: '', payment: '',
+    category, subcategory: category ? item.subcategory || 'Other' : '', pin: does ? item.pin : '',
+    ...(does ? { endLat: null, endLon: null } : travels ? {} : NOWHERE)
+  }
 }
 
 export function pick<T extends object>(from: T, checks: Checks<T>): Record<string, unknown> {
@@ -117,7 +128,8 @@ export function pick<T extends object>(from: T, checks: Checks<T>): Record<strin
 export const blankItem = (kind: Kind = 'activity'): ItemFields => ({
   kind, title: '', booked: false, startDate: null, startTime: null, endDate: null, endTime: null,
   startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '', link: '',
-  price: null, currency: 'EUR', basis: kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: ''
+  price: null, currency: 'EUR', basis: kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: '',
+  category: '', subcategory: '', ...NOWHERE
 })
 
 // ---------- transport and memories, which are saved whole ----------
@@ -154,7 +166,7 @@ const RENTAL_CHECKS: Checks<Rental> = {
 }
 const PASS_CHECKS: Checks<Pass> = { id, name: text(200), price: orNull(money), days: whole(1, 366), people: whole(1, 100) }
 const TICKET_CHECKS: Checks<CityTickets> = {
-  city: text(500), currency: oneOf(CURRENCIES), single: orNull(money), rides: whole(1, 50), passes: listOf(PASS_CHECKS), bought: bool, note: text(20_000),
+  city: text(500), currency: oneOf(CURRENCIES), single: orNull(money), passes: listOf(PASS_CHECKS), bought: bool, note: text(20_000),
   on: (v) => (isRecord(v) && Object.entries(v).every(([d, x]) => isDay(d) && isRecord(x) && isDay(x.start) && id(x.pass) === null) ? null : 'must hold a pass for each day')
 }
 const TRANSPORT_CHECKS: Checks<Transport> = { legs: listOf(LEG_CHECKS), rentals: listOf(RENTAL_CHECKS), tickets: listOf(TICKET_CHECKS) }

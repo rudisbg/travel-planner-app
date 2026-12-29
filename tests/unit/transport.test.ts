@@ -5,7 +5,7 @@ import { averageRating, NO_MEMORIES, photosOf, visited } from '../../src/shared/
 import { EUROS } from '../../src/shared/money'
 import { stretches } from '../../src/shared/places'
 import {
-  NO_TRANSPORT, SINGLES, blankOffer, blankRental, cheaper, daysIn, extrasOf, legItem, offerTotal, partsOf, putOn, rentalItem, rentalSpan, ticketsCost, transportCost,
+  NO_TRANSPORT, SINGLES, TAP, blankOffer, blankRental, paysOff, daysIn, extrasOf, legItem, offerTotal, partsOf, putOn, rentalItem, rentalSpan, ticketsCost, transportCost,
   type CityTickets, type Leg, type Transport
 } from '../../src/shared/transport'
 import { item, trip as plain } from './shared.test'
@@ -64,14 +64,18 @@ describe('rental cars', () => {
 
 describe('tickets in a city', () => {
   const t: CityTickets = {
-    city: 'Ljubljana', currency: 'EUR', single: 1.3, rides: 4, bought: false, note: '', on: {},
+    city: 'Ljubljana', currency: 'EUR', single: 1.3, bought: false, note: '', on: {},
     passes: [{ id: 'day', name: 'Day pass', price: 4.5, days: 1, people: 1 }, { id: 'two', name: 'Group, two days', price: 12, days: 2, people: 4 }]
   }
   const days = daysIn(list, 'ljubljana')
   it('knows every day in the city', () => expect(days).toEqual(['2027-06-12', '2027-06-13', '2027-06-14', '2027-06-18', '2027-06-19']))
-  it('says what is cheaper for everyone', () => {
-    expect(cheaper(t, 4)).toMatchObject({ pass: { id: 'two' }, cost: 12, singles: 41.6 })
-    expect(cheaper({ ...t, single: null }, 4)).toBeNull()
+  it('says from how many rides a pass pays off', () => {
+    expect(paysOff({ ...t, passes: t.passes.slice(0, 1) }, 4)).toMatchObject({ pass: { id: 'day' }, rides: 4 })
+    expect(paysOff(t, 4)).toMatchObject({ pass: { id: 'two' }, rides: 2 })
+    expect(paysOff({ ...t, single: null }, 4)).toBeNull()
+  })
+  it('has no price for single tickets and tapping', () => {
+    for (const way of [SINGLES, TAP]) expect(ticketsCost({ ...t, on: putOn(t, days, way, '2027-06-13') }, days, 4)).toBe(0)
   })
   it('puts a pass on the days it covers and takes it off as a whole', () => {
     const on = putOn(t, days, 'two', '2027-06-13')

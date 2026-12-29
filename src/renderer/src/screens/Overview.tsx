@@ -22,14 +22,14 @@ function countdown(trip: Trip): string {
   const now = today()
   const left = daysBetween(now, trip.startDate)
   if (left > 0) return left === 1 ? 'Tomorrow' : `${left} days to go`
-  if (now > trip.endDate) return 'You were here'
+  if (now > trip.endDate) return 'Completed'
   return `Day ${1 - left} of ${daysBetween(trip.startDate, trip.endDate) + 1}`
 }
 
 export function Overview({ trip }: { trip: Trip }) {
   const { data, go } = useApp()
   const items = data.items.filter((i) => i.tripId === trip.id)
-  const { list, route, ways, parts, extras } = useRoute(trip)
+  const { list, route, passing, ways, parts, extras } = useRoute(trip)
   const ex = useExchange()
   const past = trip.endDate < today()
   const undated = items.filter((i) => !i.startDate)
@@ -50,7 +50,7 @@ export function Overview({ trip }: { trip: Trip }) {
       </div>
       <div className="route">
         {route.length ? (
-          <MapView label="Route of the trip" corners={cornersOf(route)} padding={{ top: 48, bottom: wide ? 64 : 52, left: 56, right: 56 }} unit={data.settings.distance}><Route route={route} ways={ways} /></MapView>
+          <MapView label="Route of the trip" corners={cornersOf([...route, ...passing])} padding={{ top: 48, bottom: wide ? 64 : 52, left: 56, right: 56 }} unit={data.settings.distance}><Route route={route} passing={passing} ways={ways} /></MapView>
         ) : <p>The route shows here once its places are on the map.</p>}
         <button onClick={() => go({ at: 'trip', id: trip.id, tab: 'map' })}><span>Open the map</span></button>
       </div>

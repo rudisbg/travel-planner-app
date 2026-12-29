@@ -1,6 +1,7 @@
 import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { INSURANCES, INSURANCE_LABEL, type Insurance } from '../../../shared/transport'
-import { toNumber } from './controls'
+import { TimeInput } from './controls'
+import { toNumber } from '../../../shared/money'
 
 // Fields that save by themselves once the person is done with them, for pages without a save button.
 
@@ -39,9 +40,12 @@ export function NumberField({ label, value, onSave, whole = false, min = 0, clas
   )
 }
 
-export const TimeField = ({ label, value, onSave }: { label: string; value: string | null; onSave: (value: string | null) => void }) => (
-  <label><span className="label">{label}</span><input type="time" value={value ?? ''} onChange={(e) => onSave(e.target.value || null)} /></label>
-)
+export function TimeField({ label, value, onSave }: { label: string; value: string | null; onSave: (value: string | null) => void }) {
+  const [typed, setTyped] = useState(value)
+  const [seen, setSeen] = useState(value)
+  if (seen !== value) { setSeen(value); setTyped(value) }
+  return <label><span className="label">{label}</span><TimeInput value={typed} onChange={setTyped} onDone={(time) => { if (time !== value) onSave(time) }} /></label>
+}
 
 export function NotesField({ label, value, placeholder, rows, onSave }: { label: string; value: string; placeholder?: string; rows?: number; onSave: (value: string) => void }) {
   const [typed, setTyped] = useTyped(value)

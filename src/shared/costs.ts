@@ -103,3 +103,12 @@ export function summarise(trip: Pick<Trip, 'people'>, items: Item[], ex: Exchang
     perPerson: round(perPerson), planned: round(planned), staysTotal: round(staysTotal), unknown
   }
 }
+
+/** The same costs without cents. The rows still add up to the total: the ones with the most cents are rounded up. */
+export function inWholes(costs: CostSummary): CostSummary {
+  const total = Math.round(costs.perPerson)
+  const rows = costs.rows.map((r) => ({ ...r, perPerson: Math.floor(r.perPerson + 1e-9), rest: r.perPerson - Math.floor(r.perPerson + 1e-9) }))
+  let left = total - rows.reduce((sum, r) => sum + r.perPerson, 0)
+  for (const row of [...rows].sort((a, b) => b.rest - a.rest)) if (left > 0) { row.perPerson++; left-- }
+  return { ...costs, rows: rows.map(({ category, perPerson }) => ({ category, perPerson })), perPerson: total }
+}

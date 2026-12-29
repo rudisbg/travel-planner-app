@@ -112,17 +112,18 @@ export interface Pass {
   days: number
   people: number
 }
+/** Days that are sorted without a pass: with single tickets, or by tapping a card in the bus as in London. */
 export const SINGLES = 'singles'
+export const TAP = 'tap'
 
 /** Tickets for trams, buses and metro in one place. */
 export interface CityTickets {
   city: string
   currency: string
+  /** What one ride costs, to see when a pass is worth it. It is never counted as a cost. */
   single: number | null
-  /** Rides a day for each person. */
-  rides: number
   passes: Pass[]
-  /** What is used on each day: a pass or single tickets, and the day it starts. */
+  /** What is used on each day: a pass, single tickets or a tap, and the day it starts. */
   on: Record<string, { pass: string; start: string }>
   bought: boolean
   note: string
@@ -173,10 +174,12 @@ export function partsOf(trip: Trip, list: Stretch[], items: Item[], transport: T
 
     const rental = leg?.way === 'car' ? transport.rentals.find((r) => r.id === leg.rentalId) ?? null : null
     const own = live(rental ? rental.itemId : leg?.itemId ?? null)
-    if (leg && own?.booked) return { ...base, rental, items: [own], way: leg.way, state: 'booked' }
-    // The calendar can hold a way of its own that was added there.
     const entries = slot.index < list.length ? list[slot.index]!.arrive : last.things.filter((e) => e.part === 'start' && e.item.startDate! >= last.to)
-    const there = [...new Set(entries.map((e) => e.item))].filter((i) => TRAVEL_KINDS.includes(i.kind) && !made.has(i.id))
+    const all = [...new Set(entries.map((e) => e.item))].filter((i) => TRAVEL_KINDS.includes(i.kind) && (i === own || !made.has(i.id)))
+    // A change of train is an entry of its own, next to the one that was booked for this part.
+    if (leg && own?.booked) return { ...base, rental, items: all.includes(own) ? all : [own], way: leg.way, state: 'booked' }
+    // The calendar can hold a way of its own that was added there.
+    const there = all.filter((i) => i !== own)
     const car = items.find((i) => i.kind === 'car' && !made.has(i.id) && i.startDate && i.startDate <= slot.day && slot.day <= (i.endDate ?? i.startDate) && slot.from && slot.to)
     const known = there.length ? there : car ? [car] : []
     const booked = known.length > 0 && known.every((i) => i.booked)
@@ -252,9 +255,8 @@ export function rentalItem(rental: Rental, offer: Offer, span: RentalSpan): Part
 export const daysIn = (list: Stretch[], city: string): string[] =>
   [...new Set(list.filter((s) => same(s.name, city)).flatMap((s) => dayRange(s.from, s.to)))].sort()
 
-/** What a pass or a day of single tickets costs for everyone. */
+/** What a pass costs for everyone. Nobody knows up front what the rides without one will cost, so those have no price. */
 export function passCost(t: CityTickets, id: string, people: number): number | null {
-  if (id === SINGLES) return t.single === null ? null : t.single * t.rides * people
   const pass = t.passes.find((p) => p.id === id)
   return !pass || pass.price === null ? null : pass.price * Math.ceil(people / Math.max(1, pass.people))
 }
@@ -279,12 +281,14 @@ export function ticketsCost(t: CityTickets, days: string[], people: number): num
   return [...used.values()].reduce((sum, pass) => sum + (passCost(t, pass, people) ?? 0), 0)
 }
 
-/** The pass that is the cheapest for a day, next to single tickets for the same days. Null until both have a price. */
-export function cheaper(t: CityTickets, people: number): { pass: Pass; cost: number; singles: number } | null {
-  const one = passCost(t, SINGLES, people)
-  const best = t.passes.flatMap((pass) => { const cost = passCost(t, pass.id, people); return cost ? [{ pass, cost }] : [] })
-    .sort((a, b) => a.cost / a.pass.days - b.cost / b.pass.days)[0]
-  return one && best ? { ...best, singles: one * best.pass.days } : null
+/** From how many rides a day for each person a pass costs less than single tickets, for the pass where that is soonest. */
+export function paysOff(t: CityTickets, people: number): { pass: Pass; rides: number } | null {
+  if (!t.single) return null
+  const single = t.single
+  return t.passes.flatMap((pass) => {
+    const cost = passCost(t, pass.id, people)
+    return cost ? [{ pass, rides: Math.floor(cost / people / Math.max(1, pass.days) / single + 1e-9) + 1 }] : []
+  }).sort((a, b) => a.rides - b.rides)[0] ?? null
 }
 
 // ---------- what it costs ----------

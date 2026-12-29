@@ -30,6 +30,9 @@
   --night: #33471f;
   --picked-fill: #a9c088;
   --chosen: #eaf0dc;
+  /* The line through the days of a trip, where you stay. */
+  --line: #d3dfbb;
+  --line-text: #26371a;
   --leaf: #e3ecd3;
   --leaf-text: #26371a;
 

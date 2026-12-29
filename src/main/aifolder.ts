@@ -6,9 +6,9 @@ import { rangeLabel } from '../shared/dates'
 import type { Rates } from '../shared/money'
 import { nightBlocks, outsideTrip } from '../shared/plan'
 import { stretches } from '../shared/places'
-import { sameName as same, type SpotFields } from '../shared/spots'
+import { newKind, sameName as same, type SpotFields } from '../shared/spots'
 import { MAX_PLANS, planLetter } from '../shared/stays'
-import { blankOffer, blankRental, extrasOf, openRentals, partsOf, rentalSpan, timingOf, wayName, type Offer, type Part, type Transport } from '../shared/transport'
+import { TAP, blankOffer, blankRental, extrasOf, openRentals, partsOf, rentalSpan, timingOf, wayName, type Offer, type Part, type Transport } from '../shared/transport'
 import { SHARED_KINDS, type Item, type ItemFields, type Kind, type Plan, type Spot, type Trip, type TripFields } from '../shared/types'
 import { ITEM_CHECKS, OFFER_CHECKS, SPOT_CHECKS, TRIP_CHECKS, blankItem, itemProblems, pick, problems, spotProblems, tripProblems } from '../shared/validate'
 import guide from './ai-guide.md?raw'
@@ -257,7 +257,11 @@ export class AiFolder {
 }
 
 /** In the files a spot's type is called "category", because "type" already says what an entry is. */
-const asSpot = ({ category, ...fields }: Json): Json => (category === undefined ? fields : { ...fields, type: category })
+const asSpot = ({ category, ...fields }: Json): Json => {
+  if (category === undefined) return fields
+  // An AI chat may still know the kinds of an older version.
+  return typeof category === 'string' && typeof fields.kind === 'string' ? { ...fields, ...newKind(category, fields.kind, String(fields.name ?? '')) } : { ...fields, type: category }
+}
 
 const failed = (file: string, problem: string): Report => ({ file, added: [], waitingForApproval: [], skipped: [], problems: [{ entry: 'file', problem }] })
 const missing = (fields: Json, keys: string[]): string[] => keys.filter((k) => fields[k] === undefined).map((k) => `"${k}" is missing`)
@@ -310,7 +314,7 @@ function readable(trip: Trip, items: Item[], plans: Plan[], spots: Spot[], trans
       }
     }),
     cityTickets: transport.tickets.map(({ on, passes, ...ticket }) => ({
-      ...ticket, passes: passes.map(({ id: _, ...pass }) => pass), days: Object.entries(on).map(([day, { pass }]) => ({ day, ticket: passes.find((p) => p.id === pass)?.name ?? 'Single tickets' }))
+      ...ticket, passes: passes.map(({ id: _, ...pass }) => pass), days: Object.entries(on).map(([day, { pass }]) => ({ day, ticket: pass === TAP ? 'Tap as you go' : passes.find((p) => p.id === pass)?.name ?? 'Single tickets' }))
     })),
     items: items.map((item) => {
       const { reference, ...fields } = pick(item, ITEM_CHECKS) as unknown as ItemFields

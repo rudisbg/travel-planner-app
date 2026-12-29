@@ -22,6 +22,7 @@ The app uses these services, all free and without an account:
 | [OpenFreeMap](https://openfreemap.org) | The map. Roads, railways and ferries in its tiles are also what `src/main/tracks.ts` follows to draw how a trip goes |
 | [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) | Height lines |
 | [Photon](https://photon.komoot.io) | Finding a place by name. Cities over 30,000 people are in `src/main/cities.txt`, so they need no internet |
+| Google Maps | Only opened when somebody pastes a short link, to see which place it is about |
 | [Frankfurter](https://frankfurter.dev) | Exchange rates of central banks, twice a day |
 
 The icon is `build/icon.ico`, with a simpler drawing for the small sizes. `build/icon.png` is the large one on its own.

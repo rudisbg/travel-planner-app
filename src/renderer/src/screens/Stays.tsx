@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { stayCost } from '../../../shared/costs'
-import { addDays, dateNumber, daysBetween, listDays, longDay, monthName, weekday } from '../../../shared/dates'
+import { addDays, daysBetween, listDays, longDay } from '../../../shared/dates'
 import { money } from '../../../shared/money'
-import { calendarRows, inWeeks, stayName, tripNights } from '../../../shared/plan'
+import { stayName, tripNights } from '../../../shared/plan'
 import { MAX_PLANS, bookedIn, bookedStays, coverage, moveStop, nextStop, nightsIn, openStops, optionsOf, planCost, planLetter, searchLinks, staysCost, withAirBaltic } from '../../../shared/stays'
 import { LODGINGS, LODGING_LABEL, PAYMENT_LABEL, type Item, type Lodging, type Plan, type Stop, type Trip } from '../../../shared/types'
 import { useApp, useExchange } from '../app-context'
@@ -10,6 +10,7 @@ import { costLines } from '../parts/cost-text'
 import { RATING_LABEL } from '../parts/StayForm'
 import { Stepper } from '../parts/fields'
 import { PlaceField } from '../parts/PlaceField'
+import { TripDays } from '../parts/TripLine'
 import { Heading } from '../parts/Heading'
 
 const nightsText = (n: number): string => (n === 1 ? '1 night' : `${n} nights`)
@@ -113,44 +114,44 @@ export function Stays({ trip }: { trip: Trip }) {
   )
 }
 
-/** All nights of the trip, with a bar for each booked stay and each stop of the plan. A longer trip has a row for each week. */
+/** All days of the trip, with a bar for each booked stay and each stop of the plan. */
 function Strip({ trip, plan, items }: { trip: Trip; plan: Plan; items: Item[] }) {
   const { gaps, twice } = coverage(trip, plan, items)
-  const rows = calendarRows(trip, true)
-  const weeks = inWeeks(trip)
-  const inTrip = (night: string): boolean => night >= trip.startDate && night < trip.endDate
   const bars = [
-    ...bookedIn(plan, items).filter((i) => i.startDate && i.endDate).map((i) => ({ id: i.id, from: i.startDate!, to: i.endDate!, look: ' booked', text: `${stayName(i)}, booked` })),
+    ...bookedIn(plan, items).filter((i) => i.startDate && i.endDate).map((i) => ({ id: i.id, from: i.startDate!, to: i.endDate!, look: 'booked', place: stayName(i), name: i.place ? i.title : '' })),
     ...openStops(plan, items).map((s) => {
       const pick = optionsOf(s, items).find((i) => i.id === s.pickedId)
-      return { id: s.id, from: s.startDate, to: s.endDate, look: pick ? '' : ' open', text: [s.place || (pick ? '' : 'New stay'), pick?.title].filter(Boolean).join(', ') }
+      return { id: s.id, from: s.startDate, to: s.endDate, look: pick ? 'picked' : 'open', place: s.place || (pick ? pick.title : 'New stay'), name: s.place && pick ? pick.title : '' }
     })
-  ]
-  const label = (n: string): string => (weeks ? `${dateNumber(n)}${dateNumber(n) === 1 || n === trip.startDate ? ` ${monthName(n)}` : ''}` : `${weekday(n)} ${dateNumber(n)}`)
+  ].sort((a, b) => a.from.localeCompare(b.from))
   return (
-    <section className="card strip" aria-label="Nights">
-      <div className="strip-inner" style={{ '--n': rows[0]!.length } as React.CSSProperties}>
-        {weeks && <div className="strip-row strip-weekdays">{rows[0]!.map((d) => <span key={d}>{weekday(d)}</span>)}</div>}
-        {rows.map((days) => {
-          const at = (day: string): number => Math.min(Math.max(daysBetween(days[0]!, day), 0), days.length) + 1
-          return (
-            <div className="strip-row" key={days[0]}>
-              {days.map((d) => <span key={d}>{inTrip(d) && label(d)}</span>)}
-              {bars.filter((b) => at(b.to) > at(b.from)).map((b) => <div key={b.id} className={'strip-bar' + b.look} style={{ gridColumn: `${at(b.from)} / ${at(b.to)}` }}>{b.text}</div>)}
-            </div>
-          )
-        })}
-      </div>
+    <TripDays trip={trip} label="Nights" least={84} className="nights" footer={
       <p role="status">
         <b>{gaps.length ? `Nothing yet for the ${gaps.length === 1 ? 'night' : 'nights'} of ${listDays(gaps)}.` : 'Every night is covered.'}</b>
         {twice.length > 0 && ` More than one choice for ${listDays(twice)}.`}
       </p>
-    </section>
+    }>{(days) => {
+      const at = (day: string): number => Math.min(Math.max(daysBetween(days[0]!, day), 0), days.length) + 1
+      return (
+        <div className="cells night-bars">
+          {bars.filter((b) => at(b.to) > at(b.from)).map((b) => {
+            const goesOn = b.from < days[0]!, runsOut = b.to > addDays(days.at(-1)!, 1)
+            // The name is written once, in the week where the stay begins.
+            return (
+              <div key={b.id} className={`night-bar ${b.look}${goesOn ? ' cut-left' : ''}${runsOut ? ' cut-right' : ''}`} style={{ gridColumn: `${at(b.from)} / ${at(b.to)}` }} title={[b.place, b.name, b.look === 'booked' ? 'booked' : 'not booked yet'].filter(Boolean).join(', ')}>
+                {!goesOn && <><b>{b.place}</b><span>{b.name}</span>{b.look !== 'booked' && <i>Not booked yet</i>}</>}
+              </div>
+            )
+          })}
+          {days.includes(trip.endDate) && bars.some((b) => b.to === trip.endDate) && <div className="check-out" style={{ gridColumn: `${at(trip.endDate)} / span 1` }}>Check out</div>}
+        </div>
+      )
+    }}</TripDays>
   )
 }
 
 function Booked({ trip, stay, onFree }: { trip: Trip; stay: Item; onFree: (planId: string) => void }) {
-  const { act, data, go, say, editStay } = useApp()
+  const { act, data, say, editStay } = useApp()
   const cost = costLines(stay, trip.people, useExchange())
   const free = async (): Promise<void> => {
     if (!(await act('changeItem', stay.id, { booked: false }))) return
@@ -166,7 +167,6 @@ function Booked({ trip, stay, onFree }: { trip: Trip; stay: Item; onFree: (planI
       </div>
       <div className="num">{cost ? <><b>{cost.total}</b><div>{cost.rest.join(', ')}</div></> : 'No price yet'}</div>
       <div className="row">
-        <button className="link-button" onClick={() => go({ at: 'trip', id: trip.id, tab: 'calendar', itemId: stay.id })}>Show in the calendar</button>
         <button className="link-button" onClick={() => editStay(trip, stay, null)}>Edit</button>
         <button className="link-button" onClick={() => void free()}>Not booked after all</button>
       </div>

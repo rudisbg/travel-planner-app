@@ -2,6 +2,39 @@
 
 What changed in each version of the travel planner, newest first.
 
+## 0.5.1
+
+### New
+
+- **One calendar in every tab.** The Calendar, Stays and Transport tabs now share the same clear look. A line shows where you sleep, and every flight, train or bus is a square on it with its icon and times.
+- **Paste a Google Maps link** to put a place on the map, in the Map tab or in the place field of a plan. This also works for places the search doesn't know. A link shared from a phone doesn't always hold the exact spot, and then the app asks you to check the pin.
+- **Plans show on the map.** An activity in the calendar with a place gets its own pin, with or without a time. Drag it, take it off, or put it on the map yourself when it wasn't found.
+- **Suggestions while you type a place** in the calendar form, with your saved places first, then stations, airports and everything else.
+- **More kinds of places.** Adventure, Entertainment and Relax are new, and so are kinds such as Cave, Gorge, Bakery, Castle, Arcade and Natural pool. The app fills in the kind from the name, and you can change it. Places you saved before are sorted into the new kinds by themselves.
+- **Local times.** A flight leaves in the time of one city and lands in the time of the other, as on the ticket. The time under way and the export to Google Calendar follow that.
+- **From and to.** Events show their end time as well when it is known, and the sentence box reads `10-13`, `from 10 to 13` and `10.00 - 13.10`.
+- **Tap as you go** for city transport, for places where you pay with your card at the gate.
+
+### Changed
+
+- The place search looks close to where you stay, to your saved places and to the part of the map in view first, and says how far away each result is.
+- The line on the map goes through every change of train, and follows when you change it.
+- Prices can be typed with a comma or a point, so `12,50` and `12.50` are the same.
+- Times are always in 24 hours, and the calendar for picking dates starts on Monday.
+- Stays shows the day you check out. A stay that goes on into the next week no longer repeats its name.
+- The recap of a past trip shows whole euros, and "You were here" is now "Completed".
+- Single tickets for city transport no longer ask how many rides you will take. Type what one ride costs, and one line says from how many rides a day the pass pays off.
+- Send to Google Maps holds your saved places, trails and planned activities, and leaves out the cities you stay in.
+- "Coffee or tea" is now Café under Food, and "Architecture or ruins" is split into two.
+
+### Fixed
+
+- `museum 12.50€ 28.11` and other sentences with the price before the date now get both right.
+
+### Removed
+
+- The "Show in the calendar" buttons in Stays and Transport.
+
 ## 0.5.0
 
 ### New

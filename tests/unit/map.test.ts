@@ -55,12 +55,14 @@ describe('the route', () => {
     expect(nearest(routeOf(list, places), spot({}))!.name).toBe('Bled')
   })
   it('makes a file that Google My Maps reads', () => {
-    const file = toMapFile(trip, [spot({ name: 'Fish & chips <best>', note: 'Go early', trail: { lines: [[[14, 46], [14.1, 46.1]]], meters: 4200, climb: 300 } })], routeOf(list, places))
+    const file = toMapFile(trip, [spot({ name: 'Fish & chips <best>', note: 'Go early', trail: { lines: [[[14, 46], [14.1, 46.1]]], meters: 4200, climb: 300 } })], [{ ...item({ title: 'Boat trip', category: 'adventure', subcategory: 'Other' }), ...PIRAN }])
     expect(file).toContain('<name>Fish &amp; chips &lt;best&gt;</name>')
     expect(file).toContain('<coordinates>14.100000,46.400000,0</coordinates>')
     expect(file).toContain('14.000000,46.000000,0 14.100000,46.100000,0')
     expect(file).toContain('Trail: 4.2 km, 300 m up')
-    expect(file.match(/<Placemark>/g)).toHaveLength(4)
+    expect(file.match(/<Placemark>/g)).toHaveLength(3)
+    expect(file).toContain('<name>Boat trip</name>')
+    expect(file).not.toContain('Guesthouse')
   })
 })
 

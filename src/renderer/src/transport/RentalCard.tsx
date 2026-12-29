@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { addDays, longDay } from '../../../shared/dates'
-import { inCurrency, money, roundMoney } from '../../../shared/money'
+import { inCurrency, money, roundMoney, toNumber } from '../../../shared/money'
 import { CAR_SIZES, blankOffer, offerTotal, openRentals, partTitle, pickedOffer, rentalItem, rentalSpan, type Insurance, type Offer, type Rental } from '../../../shared/transport'
 import { OFFER_CHECKS, pick, problems } from '../../../shared/validate'
 import { useApp, useExchange } from '../app-context'
-import { CurrencySelect, Dialog, Field, toNumber } from '../parts/controls'
+import { CurrencySelect, Dialog, Field } from '../parts/controls'
 import { Check, insuranceOptions, NotesField, Stepper, Switch, TimeField } from '../parts/fields'
 import { pickWay, type Editing } from './Transport'
 

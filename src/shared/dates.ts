@@ -98,6 +98,16 @@ export function formatTime(time: string, time24: boolean): string {
   return `${hour % 12 || 12}:${m} ${hour < 12 ? 'am' : 'pm'}`
 }
 
+/** Reads a typed time such as 9, 930, 9.30, 21:15 or 9 pm. Null when it isn't one. */
+export function readTime(typed: string): string | null {
+  const m = typed.trim().match(/^(\d{1,2})(?:\s?[:.,h]?\s?(\d{2}))?\s?(am|pm)?$/i)
+  if (!m) return null
+  const half = m[3]?.toLowerCase(), h = Number(m[1])
+  if (half && (h < 1 || h > 12)) return null
+  const time = `${String(half ? (h % 12) + (half === 'pm' ? 12 : 0) : h).padStart(2, '0')}:${m[2] ?? '00'}`
+  return isTime(time) ? time : null
+}
+
 export function isZone(zone: unknown): zone is string {
   if (typeof zone !== 'string' || !zone) return false
   try {

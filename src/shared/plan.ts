@@ -1,5 +1,5 @@
 import { addDays, dayRange, daysBetween, listDays, shortDay, weekdayIndex } from './dates'
-import { TRAVEL_KINDS, type Item, type Trip } from './types'
+import { TRAVEL_KINDS, type Item, type Placing, type Trip } from './types'
 
 /** One line on a day: the item itself, or its return or arrival on a later day. */
 export interface Entry {
@@ -9,8 +9,48 @@ export interface Entry {
   title: string
 }
 
+/** When people usually eat. This only decides where a meal without a time stands in its day, and it is never shown. */
+const MEALS: [RegExp, string][] = [[/\bbreakfast\b/i, '08:00'], [/\bbrunch\b/i, '11:00'], [/\blunch\b/i, '13:00'], [/\b(?:dinner|supper)\b/i, '19:00']]
+const usualTime = ({ item, part }: Entry): string | null =>
+  (part === 'start' && !TRAVEL_KINDS.includes(item.kind) && MEALS.find(([word]) => word.test(item.title))?.[1]) || null
+
 const byTime = (a: Entry, b: Entry): number =>
-  (a.time ?? '99').localeCompare(b.time ?? '99') || a.item.createdAt.localeCompare(b.item.createdAt)
+  (a.time ?? usualTime(a) ?? '99').localeCompare(b.time ?? usualTime(b) ?? '99') || Number(a.time !== null) - Number(b.time !== null) || a.item.createdAt.localeCompare(b.item.createdAt)
+
+/** Whether somebody can drag it to another spot. What has a time stays in the order of time. */
+export const canMove = (e: Entry): boolean => e.part === 'start' && !e.time
+
+/** Puts what was dragged right behind the thing it was dropped behind, wherever that stands now. */
+function inOrder(entries: Entry[]): Entry[] {
+  const ids = new Set(entries.map((e) => e.item.id))
+  const placed = entries.filter((e) => canMove(e) && e.item.behind !== null && e.item.behind !== e.item.id && (!e.item.behind || ids.has(e.item.behind)))
+  if (!placed.length) return entries.sort(byTime)
+  const out: Entry[] = []
+  const add = (e: Entry): void => { out.push(e); follow(e.item.id) }
+  const follow = (id: string): void => placed.filter((e) => e.item.behind === id && !out.includes(e)).forEach(add)
+  follow('')
+  entries.filter((e) => !placed.includes(e)).sort(byTime).forEach(add)
+  return [...out, ...placed.filter((e) => !out.includes(e))]
+}
+
+/**
+ * What changes when somebody drops an item on a day, behind the given one or first when that is empty. Null leaves its
+ * spot to the app. Everything else stays where it stands.
+ */
+export function placings(items: Item[], item: Item, day: string, behind: string | null): Placing[] {
+  const before = item.startDate ? entriesOn(items, item.startDate) : []
+  const at = before.findIndex((e) => e.item.id === item.id)
+  const out: Placing[] = []
+  for (const i of items) {
+    if (i.id === item.id || i.startTime || i.behind === null) continue
+    // What stood behind it moves up, and what stood behind the same thing comes after it now.
+    const left = i.behind === item.id ? before[at - 1]?.item.id ?? '' : i.behind
+    const now = behind !== null && i.startDate === day && left === behind ? item.id : left
+    if (now !== i.behind) out.push({ id: i.id, startDate: i.startDate, endDate: i.endDate, behind: now })
+  }
+  const days = item.startDate ? daysBetween(item.startDate, day) : 0
+  return [...out, { id: item.id, startDate: day, endDate: item.endDate && addDays(item.endDate, days), behind }]
+}
 
 /** What happens on a day. Stays are left out because they have their own row. */
 export function entriesOn(items: Item[], day: string): Entry[] {
@@ -22,7 +62,7 @@ export function entriesOn(items: Item[], day: string): Entry[] {
       out.push({ item, part: 'end', time: item.endTime, title: endTitle(item) })
     }
   }
-  return out.sort(byTime)
+  return inOrder(out)
 }
 
 function endTitle(item: Item): string {

@@ -7,7 +7,7 @@ import { NO_TRANSPORT, type Transport } from '../shared/transport'
 import { MAX_PLANS } from '../shared/stays'
 import { sameName as same, type Point, type SpotFields } from '../shared/spots'
 import type {
-  Batch, Item, ItemFields, Memories, Path, Photo, PlaceAt, Plan, Proposal, Removable, Settings, Snapshot, Source, Spot, Stop, StopFields, Ticket, Trail, Trip, TripFields
+  Batch, Item, ItemFields, Memories, Path, Photo, PlaceAt, Placing, Plan, Proposal, Removable, Settings, Snapshot, Source, Spot, Stop, StopFields, Ticket, Trail, Trip, TripFields
 } from '../shared/types'
 import { TRAVEL_KINDS } from '../shared/types'
 import {
@@ -17,6 +17,7 @@ import { staysAndPricesPerPerson } from './migrate-2'
 import { MAP_AND_CURRENCIES } from './migrate-3'
 import { TRANSPORT_AND_MEMORIES } from './migrate-4'
 import { pinsAndKinds } from './migrate-5'
+import { ORDER_IN_A_DAY } from './migrate-6'
 import { UserError } from './user-error'
 
 /** Each entry moves the database one version up. Never change one that has shipped; add a new one. */
@@ -45,7 +46,8 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   staysAndPricesPerPerson,
   MAP_AND_CURRENCIES,
   TRANSPORT_AND_MEMORIES,
-  pinsAndKinds
+  pinsAndKinds,
+  ORDER_IN_A_DAY
 ]
 
 const DEFAULTS: Settings = {
@@ -153,6 +155,12 @@ export class Store {
     for (const { id, itemId, name } of this.all<Ticket>('SELECT id, itemId, name FROM tickets ORDER BY rowid')) {
       tickets.set(itemId, [...(tickets.get(itemId) ?? []), { id, itemId, name }])
     }
+    // What stood behind something that was removed stands behind the thing before it.
+    const removed = new Map(this.all<Pick<Item, 'id' | 'behind'>>('SELECT id, behind FROM items WHERE deletedAt IS NOT NULL').map((i) => [i.id, i.behind]))
+    const standsBehind = (id: string | null): string | null => {
+      for (const seen = new Set<string>(); id && removed.has(id) && !seen.has(id); id = removed.get(id)!) seen.add(id)
+      return id
+    }
     return this.all<Omit<Item, 'booked' | 'tickets'> & { booked: number; deletedAt: null }>(
       `SELECT items.* FROM items JOIN trips ON trips.id = items.tripId
        LEFT JOIN stops ON stops.id = items.stopId LEFT JOIN plans ON plans.id = stops.planId
@@ -160,7 +168,7 @@ export class Store {
          -- Options go away with their stop or plan. A booked stay never does.
          AND (items.booked = 1 OR items.stopId IS NULL OR (stops.deletedAt IS NULL AND plans.deletedAt IS NULL))
        ORDER BY items.startDate IS NULL, items.startDate, items.startTime IS NULL, items.startTime, items.createdAt`
-    ).map(({ deletedAt: _, ...item }) => ({ ...item, booked: Boolean(item.booked), tickets: tickets.get(item.id) ?? [] }))
+    ).map(({ deletedAt: _, ...item }) => ({ ...item, booked: Boolean(item.booked), behind: standsBehind(item.behind), tickets: tickets.get(item.id) ?? [] }))
   }
 
   plans(): Plan[] {
@@ -290,9 +298,21 @@ export class Store {
     }
     if (same('endLat', 'endLon') && next.endPlace.trim() !== old.endPlace.trim()) Object.assign(next, { endLat: null, endLon: null })
     refuse(itemProblems(next))
-    this.update('items', id, { ...only(next, ITEM_KEYS), updatedAt: new Date().toISOString() })
+    this.update('items', id, { ...only(next, ITEM_KEYS), behind: next.startDate === old.startDate ? old.behind : null, updatedAt: new Date().toISOString() })
     if (stopId && next.kind !== 'stay') this.update('items', id, { stopId: null })
     this.settleStay(id)
+  }
+
+  /** Puts things without a time on another spot in the calendar. Only another day counts as an edit. */
+  placeItems(placings: Placing[]): void {
+    this.transaction(() => {
+      for (const { id, startDate, endDate, behind } of placings) {
+        const old = this.item(id)
+        if (old.startTime || (behind && this.item(behind).tripId !== old.tripId)) throw new UserError('Only things without a time can be moved in a day.')
+        refuse(itemProblems({ ...old, startDate, endDate }))
+        this.update('items', id, { startDate, endDate, behind, ...(startDate === old.startDate ? {} : { updatedAt: new Date().toISOString() }) })
+      }
+    })
   }
 
   /** Remembers what was found out about where a plan is. That is not an edit, so taking back an AI file still removes it. */

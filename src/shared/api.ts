@@ -1,7 +1,7 @@
 import type { Point, SpotFields } from './spots'
 import type { Transport } from './transport'
 import type {
-  FoundPlace, ItemFields, Memories, MovedPlace, Path, PathMode, Photo, Removable, Result, Settings, Snapshot, StopFields, Trail, TripFields, UpdateState, ZoneGuess
+  FoundPlace, ItemFields, Memories, MovedPlace, Path, PathMode, Photo, Placing, Removable, Result, Settings, Snapshot, StopFields, Trail, TripFields, UpdateState, ZoneGuess
 } from './types'
 
 /** Everything the screens can ask the app to do. Each change is followed by a fresh snapshot. */
@@ -13,6 +13,8 @@ export interface Actions {
   addItem(tripId: string, fields: Partial<ItemFields>): string
   changeItem(id: string, changes: Partial<ItemFields>): void
   removeItem(id: string): void
+  /** Moves things without a time in the calendar, to another day or behind something else. */
+  placeItems(placings: Placing[]): void
   restore(target: Removable, id: string): void
   /** Starts an empty plan with every night free, or a copy of another one. */
   addPlan(tripId: string, copyOf: string | null): string

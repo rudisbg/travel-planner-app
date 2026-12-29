@@ -63,6 +63,7 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   addItem: (tripId, fields) => store.addItem(tripId, fields).id,
   changeItem: (id, changes) => store.changeItem(id, changes),
   removeItem: (id) => store.removeItem(id),
+  placeItems: (placings) => store.placeItems(placings),
   restore: (target, id) => store.restore(target, id),
   addPlan: (tripId, copyOf) => store.addPlan(tripId, copyOf),
   setPlanFresh: (id, fresh) => store.setPlanFresh(id, fresh),

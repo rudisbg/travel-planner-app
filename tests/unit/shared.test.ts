@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { personCost, stayCost, summarise } from '../../src/shared/costs'
 import { fullDay, isDay, listDays, longDay, rangeLabel, readDay, writeDatesAs, zonedInstant } from '../../src/shared/dates'
 import { convert, inCurrency, money, type Exchange } from '../../src/shared/money'
-import { calendarRows, entriesOn, nightBlocks, todos } from '../../src/shared/plan'
+import { calendarRows, entriesOn, nightBlocks, placings, todos } from '../../src/shared/plan'
 import { coverage, moveStop, nextStop, openStops, planCost, searchLinks, withAirBaltic } from '../../src/shared/stays'
 import type { Item, Plan, Stop, Trip } from '../../src/shared/types'
 
@@ -15,7 +15,7 @@ let n = 0
 export const item = (over: Partial<Item>): Item => ({
   id: 'i' + ++n, tripId: 't1', kind: 'activity', title: 'Thing', booked: false, startDate: null, startTime: null,
   endDate: null, endTime: null, startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '',
-  link: '', price: null, currency: 'EUR', basis: over.kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: '', category: '', subcategory: '', lat: null, lon: null, endLat: null, endLon: null, pin: '', stopId: null, tickets: [], source: 'you', batchId: null,
+  link: '', price: null, currency: 'EUR', basis: over.kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: '', category: '', subcategory: '', lat: null, lon: null, endLat: null, endLon: null, pin: '', stopId: null, behind: null, tickets: [], source: 'you', batchId: null,
   createdAt: '2027-01-01T00:00:00.000Z', updatedAt: '2027-01-01T00:00:00.000Z', ...over
 })
 
@@ -142,6 +142,44 @@ describe('trip plan', () => {
   it('shows a car on the day it goes back', () => {
     const car = item({ kind: 'car', title: 'Pick up the car', startDate: '2027-06-12', startTime: '12:00', endDate: '2027-06-19', endTime: '15:00' })
     expect(entriesOn([car], '2027-06-19')).toMatchObject([{ part: 'end', time: '15:00', title: 'Return the car' }])
+  })
+  describe('things without a time', () => {
+    const day = '2027-06-14'
+    const on = (title: string, startTime: string | null, over: Partial<Item> = {}): Item => item({ title, startTime, startDate: day, createdAt: `2027-01-01T00:00:${String(n % 60).padStart(2, '0')}.000Z`, ...over })
+    const order = (items: Item[], d = day): string[] => entriesOn(items, d).map((e) => e.title)
+    const drop = (items: Item[], what: Item, behind: Item | null | '', d = day): Item[] => {
+      const changes = placings(items, what, d, behind === '' || behind === null ? behind : behind.id)
+      return items.map((i) => ({ ...i, ...changes.find((c) => c.id === i.id) }))
+    }
+    it('puts meals where they usually are, and the rest at the end', () => {
+      const items = [on('Dinner', null), on('Shopping', null), on('Museum', '10:00'), on('Fish market lunch', null), on('Boat tour', '13:00'), on('Breakfast', null), on('Late concert', '21:00')]
+      expect(order(items)).toEqual(['Breakfast', 'Museum', 'Fish market lunch', 'Boat tour', 'Dinner', 'Late concert', 'Shopping'])
+      expect(entriesOn(items, day)[0]!.time).toBeNull()
+      expect(order([on('Breakfast', '11:30'), on('Museum', '10:00')])).toEqual(['Museum', 'Breakfast'])
+    })
+    it('keeps what was dragged behind the same thing, also when that gets another time', () => {
+      const [museum, boat, lunch, shops, walk] = [on('Museum', '10:00'), on('Boat tour', '15:00'), on('Lunch', null), on('Shops', null), on('Walk', null)]
+      let items = drop([museum, boat, lunch, shops, walk], lunch, boat)
+      expect(order(items)).toEqual(['Museum', 'Boat tour', 'Lunch', 'Shops', 'Walk'])
+      items = drop(items, walk, museum)
+      items = drop(items, items[3]!, museum)
+      expect(order(items)).toEqual(['Museum', 'Shops', 'Walk', 'Boat tour', 'Lunch'])
+      expect(order(items.map((i) => (i.id === museum.id ? { ...i, startTime: '18:00' } : i)))).toEqual(['Boat tour', 'Lunch', 'Museum', 'Shops', 'Walk'])
+      // Taking one away leaves the others where they are.
+      items = drop(items, items[3]!, '')
+      expect(order(items)).toEqual(['Shops', 'Museum', 'Walk', 'Boat tour', 'Lunch'])
+    })
+    it('moves to another day with its last day', () => {
+      const [fair, museum, shops] = [on('Fair', null, { endDate: '2027-06-15' }), on('Museum', '10:00', { startDate: '2027-06-16' }), on('Shops', null)]
+      const items = drop([fair, museum, shops], fair, museum, '2027-06-16')
+      expect(items[0]).toMatchObject({ startDate: '2027-06-16', endDate: '2027-06-17' })
+      expect(order(items)).toEqual(['Shops'])
+      expect(order(items, '2027-06-16')).toEqual(['Museum', 'Fair'])
+    })
+    it('never loses anything when two stand behind each other', () => {
+      const [a, b] = [on('A', null), on('B', null)]
+      expect(order([{ ...a, behind: b.id }, { ...b, behind: a.id }]).sort()).toEqual(['A', 'B'])
+    })
   })
   it('keeps a trip of up to 8 days in one row', () => {
     expect(calendarRows(trip).map((r) => r.length)).toEqual([8])

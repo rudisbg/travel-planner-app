@@ -117,8 +117,16 @@ export interface Item extends ItemFields, Stamped {
   tripId: string
   /** The stop this stay is an option for. Null for anything else, and for a stay without days. */
   stopId: string | null
+  /**
+   * Where somebody dragged it in its day, for something without a time: right behind the item with this id, or first
+   * when it is empty. Null when nobody did.
+   */
+  behind: string | null
   tickets: Ticket[]
 }
+
+/** A new spot in the calendar for something without a time. */
+export type Placing = Pick<Item, 'id' | 'startDate' | 'endDate' | 'behind'>
 
 /** Fields of a stop that can be edited. The end day is the day you leave. */
 export interface StopFields {

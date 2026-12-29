@@ -12,6 +12,7 @@ import { Choices } from '../parts/controls'
 import { costLines } from '../parts/cost-text'
 import { iconOfWay } from '../parts/Icon'
 import { TripDays, useTripLine } from '../parts/TripLine'
+import { useArrange } from '../parts/use-arrange'
 
 type Show = 'all' | 'booked' | 'planned'
 
@@ -37,6 +38,7 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
 
   // Whatever takes you further is on the line under the days, and everything else is in its day.
   const onDay = (day: string): Entry[] => entriesOn(shown, day).filter(({ item }) => item.kind !== 'car' && !TRAVEL_KINDS.includes(item.kind))
+  const arrange = useArrange(trip, items, onDay)
   const when = ({ item, part, time: at }: Entry): string => (!at ? 'Any time' : part === 'start' && item.endTime && (!item.endDate || item.endDate === item.startDate) ? `${time(at)} – ${time(item.endTime)}` : time(at))
   const dated = shown.filter((i) => i.startDate && (i.endDate ?? i.startDate) >= trip.startDate && i.startDate <= trip.endDate)
   const nights = nightBlocks(trip, shown).filter((b) => b.stay || show === 'all')
@@ -72,9 +74,9 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
       <TripDays trip={trip} label="Calendar" least={128}>{(days, r) => <>
         <div className="cells bodies">
           {days.map((d) => (
-            <div key={d}>
+            <div key={d} data-day={d} data-lands={arrange.landing(d, null) || undefined} {...arrange.target(d)}>
               {onDay(d).map((e) => (
-                <button key={e.item.id + e.part} className={'event' + (e.item.booked ? ' booked' : '')} aria-pressed={e.item.id === picked} onClick={() => pick(e.item.id)}>
+                <button key={e.item.id + e.part} className={'event' + (e.item.booked ? ' booked' : '')} aria-pressed={e.item.id === picked} data-box={e.item.id} data-lands={arrange.landing(d, e.item) || undefined} {...arrange.box(e)} onClick={() => pick(e.item.id)}>
                   <small className="num">{when(e)}</small>
                   <b>{e.title}</b>
                 </button>
@@ -90,7 +92,7 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
           <h2>Not on the calendar yet</h2>
           <div className="undated">
             {loose.map((i) => (
-              <button key={i.id} className={'event' + (i.booked ? ' booked' : '')} aria-pressed={i.id === picked} onClick={() => pick(i.id)}>
+              <button key={i.id} className={'event' + (i.booked ? ' booked' : '')} aria-pressed={i.id === picked} {...arrange.loose(i)} onClick={() => pick(i.id)}>
                 <small>{i.startDate ? `${shortDay(i.startDate)}, outside the trip` : KIND_LABEL[i.kind]}</small><b>{i.title}</b>
               </button>
             ))}

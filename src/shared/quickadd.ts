@@ -89,7 +89,8 @@ function pricesIn(text: string, currency: string): (PriceAt | null)[] {
 
 /**
  * Reads one sentence such as "concert nov 22 20:00" into a booking for a trip.
- * What is left after the day, time and price becomes the title. Stays are not added here.
+ * What is left after the day, time and price becomes the title. The place goes out of it too, because it has a field of
+ * its own. Only a way keeps it, as in "Train to Koper". Stays are not added here.
  */
 export function parseQuickAdd(raw: string, trip: TripDates, currency = 'EUR'): QuickAdd | null {
   if (!raw.trim()) return null
@@ -151,9 +152,14 @@ function readPlaces(text: string, out: QuickAdd): void {
     else if (to) { out.endPlace = capital(to[1]!); out.place = capital(to[2] ?? '') }
     return
   }
-  const at = text.match(/\s(?:in|at|near)\s+(.+)$/iu)
-  if (at) out.place = capital(at[1]!)
+  // The first one in "check in at the hotel" belongs to what it is.
+  const at = text.match(/\s(?:in|at|near)\s+(?!(?:in|at|near)\s)(.+)$/iu)
+  if (!at || NO_PLACE.test(at[1]!)) return
+  out.place = capital(at[1]!)
+  out.title = capital(text.slice(0, at.index).replace(/[\s,-]+$/, ''))
 }
+/** What can follow "in" or "at" without being a place, as in "walk in the evening". */
+const NO_PLACE = /^(?:the\s+|early\s+|late\s+)*(?:morning|afternoon|evening|night|noon|midday|midnight|sunrise|sunset|dawn|dusk|rain|snow|dark|advance)$/iu
 
 const HOUR = '([01]?\\d|2[0-3])'
 const CLOCK = `(?<!\\d[.,:])${HOUR}(?:([:.])([0-5]\\d))?\\s?(am|pm)?(?![.,:]?\\d)`

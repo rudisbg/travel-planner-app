@@ -347,13 +347,36 @@ describe('transport and memories', () => {
     store.close()
     const file = join(root, 'data', 'trips.db')
     const old = new DatabaseSync(file)
-    old.exec('DROP TABLE transport; DROP TABLE memories; DROP TABLE paths; ALTER TABLE places DROP COLUMN source; ' + ['category', 'subcategory', 'lat', 'lon', 'endLat', 'endLon', 'pin'].map((c) => `ALTER TABLE items DROP COLUMN ${c};`).join('') + ' PRAGMA user_version = 3')
+    old.exec('DROP TABLE transport; DROP TABLE memories; DROP TABLE paths; ALTER TABLE places DROP COLUMN source; ' + ['category', 'subcategory', 'lat', 'lon', 'endLat', 'endLon', 'pin', 'behind'].map((c) => `ALTER TABLE items DROP COLUMN ${c};`).join('') + ' PRAGMA user_version = 3')
     old.close()
     store = new Store(join(root, 'data'))
     expect(store.oldPlaces(trip.id)).toMatchObject([{ name: 'Bled' }])
     store.checkedPlace(trip.id, 'Bled')
     expect(store.oldPlaces(trip.id)).toEqual([])
     expect(store.places()).toHaveLength(1)
+  })
+})
+
+describe('the order in a day', () => {
+  it('remembers where something was dragged, and forgets it on another day', () => {
+    const trip = store.addTrip(TRIP)
+    const add = (title: string, startTime: string | null) => store.addItem(trip.id, { title, startDate: TRIP.startDate, startTime })
+    const [museum, shops, walk] = [add('Museum', '10:00'), add('Shops', null), add('Walk', null)]
+    const place = (item: { id: string }, behind: string | null) => ({ id: item.id, startDate: TRIP.startDate, endDate: null, behind })
+    store.placeItems([place(shops, museum.id), place(walk, shops.id)])
+    const now = (id: string) => store.items().find((i) => i.id === id)!
+    expect([now(shops.id).behind, now(walk.id).behind]).toEqual([museum.id, shops.id])
+    expect(now(walk.id).updatedAt).toBe(walk.updatedAt)
+    // What stood behind a removed one moves up, and back when it returns.
+    store.removeItem(shops.id)
+    expect(now(walk.id).behind).toBe(museum.id)
+    store.restore('item', shops.id)
+    expect(now(walk.id).behind).toBe(shops.id)
+    store.changeItem(walk.id, { title: 'Long walk' })
+    expect(now(walk.id).behind).toBe(shops.id)
+    store.changeItem(walk.id, { startDate: TRIP.endDate })
+    expect(now(walk.id).behind).toBeNull()
+    expect(() => store.placeItems([place(museum, null)])).toThrow(/without a time/)
   })
 })
 

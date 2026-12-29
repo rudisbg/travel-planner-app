@@ -15,14 +15,14 @@ describe('quick add', () => {
   it.each([
     ['concert jun 17 20:00', { title: 'Concert', startDate: '2027-06-17', startTime: '20:00' }],
     ['train to Koper 17 june 9:15', { kind: 'train', title: 'Train to Koper', endPlace: 'Koper', startDate: '2027-06-17', startTime: '09:15' }],
-    ['dinner in Piran friday 19:30 €40', { kind: 'food', title: 'Dinner in Piran', place: 'Piran', startDate: '2027-06-18', startTime: '19:30', price: 40 }],
+    ['dinner in Piran friday 19:30 €40', { kind: 'food', title: 'Dinner', place: 'Piran', startDate: '2027-06-18', startTime: '19:30', price: 40 }],
     ['flight from Riga to Vienna 12.06 at 10:40', { kind: 'flight', place: 'Riga', endPlace: 'Vienna', startDate: '2027-06-12', startTime: '10:40', title: 'Flight from Riga to Vienna' }],
     ['museum on june 14th at 2pm', { title: 'Museum', startDate: '2027-06-14', startTime: '14:00' }],
     ['castle tour 2027-06-16 at 11.30', { title: 'Castle tour', startDate: '2027-06-16', startTime: '11:30' }],
     ['swim day 3', { title: 'Swim', startDate: '2027-06-14' }],
     ['boat tour jun 15 10:00-12:30', { startTime: '10:00', endTime: '12:30', endDate: null }],
     ['night bus jun 15 22:00 to 6:30', { kind: 'bus', startTime: '22:00', endTime: '06:30', endDate: '2027-06-16' }],
-    ['picnic at Šmarna gora sat', { title: 'Picnic at Šmarna gora', place: 'Šmarna gora', startDate: '2027-06-12' }]
+    ['picnic at Šmarna gora sat', { title: 'Picnic', place: 'Šmarna gora', startDate: '2027-06-12' }]
   ])('%s', (sentence, want) => {
     expect(read(sentence)).toMatchObject({ ...want, problem: '' })
   })
@@ -35,7 +35,7 @@ describe('quick add', () => {
     'festival in Bled june 12 to june 15',
     'festival in Bled jun 12 3 nights'
   ])('reads the first and last day: %s', (sentence) => {
-    expect(read(sentence)).toMatchObject({ title: 'Festival in Bled', place: 'Bled', startDate: '2027-06-12', endDate: '2027-06-15', problem: '' })
+    expect(read(sentence)).toMatchObject({ title: 'Festival', place: 'Bled', startDate: '2027-06-12', endDate: '2027-06-15', problem: '' })
   })
 
   it.each(['hotel in Bled jun 12-15 €240 for 4', 'cabin jun 14 2 nights €80', 'camping jun 14', 'airbnb in Bled jun 12 15:00 to jun 14 10:00'])('leaves stays to the Stays tab: %s', (sentence) => {
@@ -43,10 +43,20 @@ describe('quick add', () => {
   })
 
   it.each([
-    ['dinner at the hotel jun 14 19:30', { kind: 'food', title: 'Dinner at the hotel' }],
+    ['dinner at the hotel jun 14 19:30', { kind: 'food', title: 'Dinner', place: 'The hotel' }],
     ['bus to the campsite jun 14', { kind: 'bus', endPlace: 'The campsite' }],
-    ['check in at the hotel jun 12 15:00', { kind: 'activity', title: 'Check in at the hotel' }]
+    ['check in at the hotel jun 12 15:00', { kind: 'activity', title: 'Check in', place: 'The hotel' }]
   ])('takes a plan that only mentions one: %s', (sentence, want) => {
+    expect(read(sentence)).toMatchObject({ ...want, problem: '' })
+  })
+
+  it.each([
+    ['open air concert at The Old Mill jun 14 19:00', { kind: 'concert', title: 'Open air concert', place: 'The Old Mill' }],
+    ['breakfast at Cafe Luna jun 14', { kind: 'food', title: 'Breakfast', place: 'Cafe Luna' }],
+    ['kayaking near Bled jun 14 €30', { title: 'Kayaking', place: 'Bled' }],
+    ['walk in the evening jun 14', { title: 'Walk in the evening', place: '' }],
+    ['bus from Bled to Bohinj jun 14', { title: 'Bus from Bled to Bohinj', place: 'Bled', endPlace: 'Bohinj' }]
+  ])('keeps the place out of the name: %s', (sentence, want) => {
     expect(read(sentence)).toMatchObject({ ...want, problem: '' })
   })
 

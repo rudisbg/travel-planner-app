@@ -184,7 +184,7 @@ const away = (from: Point[], p: Point): number => Math.min(Infinity, ...from.map
 export class Geo {
   private answers = new Map<string, Found[]>()
 
-  constructor(private fetch: Fetch) {}
+  constructor(private fetch: Fetch, private follow: (link: string) => Promise<string> = async (link) => link) {}
 
   private async ask(url: string): Promise<Found[]> {
     const kept = this.answers.get(url)
@@ -262,8 +262,7 @@ export class Geo {
     const page = link
     if (isShortLink(link)) {
       try {
-        const response = await this.fetch(link, { signal: AbortSignal.timeout(10_000) })
-        link = pastConsent(response.url || link)
+        link = pastConsent(await this.follow(link))
       } catch {
         throw new UserError('Google Maps did not answer, so the short link could not be opened. Check the internet connection.')
       }

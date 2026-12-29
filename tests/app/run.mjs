@@ -519,6 +519,14 @@ await step('asks the internet services', async () => {
   const towns = await call('suggestTowns', 'Kranjska Go', { lat: 46.4, lon: 14.1 })
   // Links to museums that others have published: two from a phone or browser, and one of the older kind.
   const links = ['https://maps.app.goo.gl/LSjD8yr3qeNwCDR29', 'https://maps.app.goo.gl/UszHJz7mm1u4dN5v8', 'https://goo.gl/maps/oNVveLatZ2EGuX5o9']
+  const first = await app.evaluate(({ net }, url) => new Promise((resolve) => {
+    const request = net.request({ url, redirect: 'manual' })
+    request.on('redirect', (status, _, address) => { resolve(`${status} ${address}`); request.abort() })
+    request.on('response', (r) => { resolve(`${r.statusCode} without a redirect`); request.abort() })
+    request.on('error', (e) => resolve(e.message))
+    request.end()
+  }), links[0])
+  console.log('     Google Maps answers:', first)
   const opened = await Promise.all(links.map((link) => call('openMapLink', link, [])))
   const { value: { settings } } = await call('load')
   console.log('     rates:', rates.ok ? `${settings.rates.day}, ${Object.keys(settings.rates.perEuro).length} currencies, 1 EUR = ${settings.rates.perEuro.USD} USD` : rates.error)

@@ -175,19 +175,20 @@ describe('searching for places', () => {
   })
   it('opens a short link and looks up one that only holds an address', async () => {
     const long = 'https://www.google.com/maps/place/Blue+Cafe,+Canal+1,+08002+Barcelona/data=!4m2!3m1!1s0x0:0x0'
-    const fetch = vi.fn(async (url: string) => (url.includes('goo.gl') ? { ok: true, url: long } as Response : reply([['Blue Cafe', 2.17, 41.39, { ...cafe, city: 'Barcelona' }]])))
-    expect(await new Geo(fetch).fromLink('https://maps.app.goo.gl/AbC', [])).toMatchObject({ name: 'Blue Cafe', lat: 41.39, type: 'food', check: true, link: 'https://maps.app.goo.gl/AbC' })
+    const fetch = vi.fn(async () => reply([['Blue Cafe', 2.17, 41.39, { ...cafe, city: 'Barcelona' }]]))
+    expect(await new Geo(fetch, async () => long).fromLink('https://maps.app.goo.gl/AbC', [])).toMatchObject({ name: 'Blue Cafe', lat: 41.39, type: 'food', check: true, link: 'https://maps.app.goo.gl/AbC' })
   })
   it('puts a shared place on the map that the search does not know, and uses the exact spot of one it does', async () => {
     const long = 'https://maps.google.com?q=Collegio%20Borromeo,%20Piazza%20del%20Collegio%20Borromeo,%209,%2027100%20Pavia%20PV&ftid=0x47872640a51fd051:0x1f667bf3d67b1269&entry=gps'
-    const answer = (found: Parameters<typeof reply>[0]) => new Geo(async (url: string) => (url.includes('goo.gl') ? { ok: true, url: long } as Response : reply(found))).fromLink('https://maps.app.goo.gl/AbC')
+    const answer = (found: Parameters<typeof reply>[0]) => new Geo(async () => reply(found), async () => long).fromLink('https://maps.app.goo.gl/AbC')
     expect(await answer([])).toMatchObject({ name: 'Collegio Borromeo', lat: expect.closeTo(45.18, 1), check: true, link: 'https://maps.app.goo.gl/AbC' })
     const exact = await answer([['Collegio Borromeo', 9.1631, 45.1819, { osm_key: 'building', osm_value: 'yes' }]])
     expect(exact).toMatchObject({ lat: 45.1819, lon: 9.1631 })
     expect(exact.check).toBeUndefined()
   })
   it('uses the pin of a link when the search is down', async () => {
-    const geo = new Geo(async () => { throw new Error('offline') })
+    const offline = async (): Promise<never> => { throw new Error('offline') }
+    const geo = new Geo(offline, offline)
     expect(await geo.fromLink('https://www.google.com/maps/place/Old+brewery/data=!3d52.1!4d4.5')).toMatchObject({ name: 'Old brewery', lat: 52.1, lon: 4.5, type: 'drinks', kind: 'Brewery' })
     await expect(geo.fromLink('https://maps.app.goo.gl/AbC')).rejects.toThrow('could not be opened')
   })

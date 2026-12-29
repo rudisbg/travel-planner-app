@@ -18,6 +18,7 @@ import { planPins } from '../shared/where'
 import { isWebLink } from '../shared/validate'
 import { AiFolder } from './aifolder'
 import { backUp, restoreBackup } from './backup'
+import { follow } from './follow'
 import { Geo } from './geo'
 import { fetchRates, ratesAreOld } from './rates'
 import { Store } from './store'
@@ -38,7 +39,7 @@ if (process.env.TRAVEL_PLANNER_HOME) app.setPath('userData', process.env.TRAVEL_
 let win: BrowserWindow | null = null
 let store: Store
 let ai: AiFolder | null = null
-const geo = new Geo((url, init) => net.fetch(url, init))
+const geo = new Geo((url, init) => net.fetch(url, init), follow)
 const ways = new Ways((url, init) => net.fetch(url, init), () => store, findTrackAside)
 const updater = new Updater((state) => win?.webContents.send('update', state))
 

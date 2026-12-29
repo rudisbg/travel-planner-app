@@ -13,7 +13,9 @@ import { MapView, useMap, viewOf } from '../map/MapView'
 import { Pin, Route, Trails, TypeDot } from '../map/marks'
 import { useRoute } from '../map/use-route'
 import { Choices, Dialog, Field } from '../parts/controls'
+import { useNarrow } from '../maplook/use-narrow'
 import { nearTrip } from '../parts/near'
+import { Side, useOnMap } from '../parts/Side'
 
 /** What the next click on the map, or the next place found by name, is for. */
 type Placing = { for: 'new' } | { for: 'spot'; spot: Spot } | { for: 'plan'; plan: Plan } | { for: 'stop'; name: string }
@@ -52,6 +54,9 @@ export function TripMap({ trip }: { trip: Trip }) {
   const plan = picked && 'plan' in picked ? planned.find((p) => p.id === picked.plan) : undefined
   const all = [...route, ...passing, ...spots, ...plans]
   const near = nearTrip(data, trip)
+  // In the Map look the list lies on the map.
+  const onMap = useOnMap(), narrow = useNarrow()
+  const beside = onMap && !narrow ? 312 : 0
   const corners = cornersOf(all)
   const toItem = (id: string): void => go({ at: 'trip', id: trip.id, tab: 'calendar', itemId: id })
 
@@ -99,7 +104,7 @@ export function TripMap({ trip }: { trip: Trip }) {
   return <>
     {placing ? <Finder key={JSON.stringify(placing)} placing={placing} near={near} stays={route} view={() => viewOf(trip.id)} unit={unit} onCancel={() => setPlacing(null)} onFound={(f) => void place(f, f)}
       onTrail={(name, trail, start) => { setPlacing(null); setDraft({ spot: null, fields: { ...blank(start, name), type: 'nature', kind: 'Hike' }, trail }) }} /> : (
-      <section className="card spots" aria-label="Saved places">
+      <Side card className="spots" label="Saved places">
         <header>
           <h2>{spots.length === 1 ? '1 saved place' : spots.length ? `${spots.length} saved places` : 'Saved places'}</h2>
           {spots.length > 0 && route.length > 0 && <Choices label="Sort by" options={[['type', 'By type'], ['stop', 'By stop']]} value={sort} onPick={setSort} />}
@@ -135,10 +140,10 @@ export function TripMap({ trip }: { trip: Trip }) {
           <button className="main-button" onClick={() => { setPlacing({ for: 'new' }); setPicked(null) }}>Add a place</button>
           {spots.length + plans.length > 0 && <button className="plain-button" onClick={() => void act('exportMap', trip.id).then((r) => r?.value && setSending(r.value))}>Send to Google Maps</button>}
         </footer>
-      </section>
+      </Side>
     )}
 
-    <MapView label={`Map of ${trip.name}`} className={placing ? 'placing' : ''} corners={corners} padding={{ top: 90, bottom: 60, left: 60, right: 80 }} remember={trip.id} unit={unit}
+    <MapView label={`Map of ${trip.name}`} className={placing ? 'placing' : ''} corners={corners} padding={{ top: onMap ? 150 : 90, bottom: 60, left: beside + 60, right: 80 }} remember={trip.id} unit={unit}
       onClick={(at) => (placing ? void place(at) : setPicked(null))}
       over={<>
         {spots.length + plans.length > 0 && !placing && (
@@ -169,7 +174,7 @@ export function TripMap({ trip }: { trip: Trip }) {
       <Route route={route} passing={passing} ways={ways} onPick={(name) => setPicked({ stop: name })} onDrop={(name, at) => void moveStop(name, at)} />
       {shown.map((s) => <Pin key={s.id} spot={s} picked={s === spot} onPick={() => setPicked({ spot: s.id })} onDrop={(at) => void moveSpot(s, at)} />)}
       {planned.map((p) => <Pin key={p.id} spot={{ name: p.title, type: p.category, kind: p.subcategory, lat: p.lat, lon: p.lon }} picked={p === plan} onPick={() => setPicked({ plan: p.id })} onDrop={(at) => void movePlan(p, at)} />)}
-      <Follow at={spot ?? plan ?? null} />
+      <Follow at={spot ?? plan ?? null} from={beside} />
     </MapView>
 
     {draft && <SpotForm trip={trip} draft={draft} onClose={() => setDraft(null)} onSaved={(id) => { setDraft(null); setType('all'); setPicked({ spot: id }) }} />}
@@ -178,16 +183,16 @@ export function TripMap({ trip }: { trip: Trip }) {
 }
 
 /** Brings the picked place into view, clear of its own card and the buttons. */
-function Follow({ at }: { at: (Point & { id: string }) | null }) {
+function Follow({ at, from }: { at: (Point & { id: string }) | null; from: number }) {
   const map = useMap()
   const id = at?.id
   useEffect(() => {
     if (!at) return
     const { x, y } = map.project([at.lon, at.lat])
     const { clientWidth: w, clientHeight: h } = map.getContainer()
-    const covered = x < 380 && y > h - 300
-    if (x > 40 && x < w - 70 && y > 110 && y < h - 40 && !covered) return
-    map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 9), offset: [Math.min(120, w * 0.1), -40], duration: 500 })
+    const covered = x < from + 380 && y > h - 300
+    if (x > from + 40 && x < w - 70 && y > 110 && y < h - 40 && !covered) return
+    map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 9), offset: [from / 2 + Math.min(120, w * 0.1), -40], duration: 500 })
     // Only a new choice moves the map.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, id])
@@ -277,7 +282,7 @@ function Finder({ placing, near, stays, view, unit, onCancel, onFound, onTrail }
   }
   const title = placing.for === 'new' ? 'Add a place' : placing.for === 'spot' ? `Move ${placing.spot.name}` : placing.for === 'plan' ? `Move ${placing.plan.title}` : `Where is ${placing.name}?`
   return (
-    <section className="card spots" aria-label={title}>
+    <Side card className="spots" label={title}>
       <header>
         <h2>{title}</h2>
         <p>Click the map where it is, find it by name, or paste a Google Maps link.</p>
@@ -295,7 +300,7 @@ function Finder({ placing, near, stays, view, unit, onCancel, onFound, onTrail }
         {placing.for === 'new' && <TrailButton className="plain-button" label="Open a trail file" onTrail={onTrail} onError={setError} />}
         <button className="plain-button" onClick={onCancel}>Cancel</button>
       </footer>
-    </section>
+    </Side>
   )
 }
 

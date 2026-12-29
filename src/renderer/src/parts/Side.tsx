@@ -1,0 +1,27 @@
+import { createContext, useContext, useEffect, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+
+/** What a page can reach of the Map look around it: the column on the left, and the way on the map behind it. */
+export interface Around { column: HTMLElement | null; light: (part: string | null) => void }
+/** Null in the Classic look. */
+export const AroundContext = createContext<Around | null>(null)
+export const useOnMap = (): boolean => useContext(AroundContext) !== null
+
+/**
+ * Goes into a box in the left column in the Map look, and stays where it is in the Classic one. With "card" it is a box
+ * there as well.
+ */
+export function Side({ children, className = '', label, card = false }: { children: ReactNode; className?: string; label?: string; card?: boolean }) {
+  const around = useContext(AroundContext)
+  if (!around) return card ? <section className={'card ' + className} aria-label={label}>{children}</section> : <>{children}</>
+  return around.column && createPortal(<section className={'card side-box ' + className} aria-label={label}>{children}</section>, around.column)
+}
+
+/** Points out one part of the way on the map behind the page. */
+export function useLight(part: string | null): void {
+  const light = useContext(AroundContext)?.light
+  useEffect(() => {
+    light?.(part)
+    return () => light?.(null)
+  }, [light, part])
+}

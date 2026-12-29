@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { rangeLabel, today, writeDatesAs } from '../../shared/dates'
 import { notesSince } from '../../shared/notes'
 import type { Item, ItemFields, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 import { Context, type AppContext, type Place, type Tab, type Toast } from './app-context'
+import { wear } from './look'
+import { Backdrop } from './maplook/Backdrop'
 import { Bar } from './parts/Bar'
 import { ItemForm } from './parts/ItemForm'
 import { NOTES, PatchNotes } from './parts/PatchNotes'
+import { AroundContext, type Around } from './parts/Side'
 import { StayForm } from './parts/StayForm'
 import { TripForm } from './parts/TripForm'
 import { Calendar } from './screens/Calendar'
 import { TripMap } from './screens/Map'
-import { Overview } from './screens/Overview'
+import { Overview, TripAbout } from './screens/Overview'
 import { SettingsPage } from './screens/Settings'
 import { Memories } from './screens/Memories'
 import { Recap } from './screens/Recap'
@@ -28,6 +31,9 @@ export function App() {
   const [update, setUpdate] = useState<UpdateState>({ step: 'off' })
   const [later, setLater] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
+  const [column, setColumn] = useState<HTMLElement | null>(null)
+  const [lit, light] = useState<string | null>(null)
+  const around = useMemo<Around>(() => ({ column, light }), [column])
 
   const act = useCallback<AppContext['act']>(async (name, ...args) => {
     const result = await window.planner.call(name, ...args)
@@ -64,6 +70,9 @@ export function App() {
   }, [toast])
 
   const strong = data?.settings.strongContrast
+  const look = data?.settings.look, colour = data?.settings.colour
+  // Before anything is drawn, because the map takes its colours from the page.
+  useLayoutEffect(() => { if (look && colour) wear(look, colour) }, [look, colour])
   useEffect(() => { document.documentElement.dataset.contrast = strong ? 'strong' : 'normal' }, [strong])
   useEffect(() => { window.scrollTo(0, 0) }, [place.at, place.at === 'trip' && place.id, place.at === 'trip' && place.tab])
 
@@ -92,9 +101,15 @@ export function App() {
   const past = trip !== undefined && trip.endDate < today()
   const tabs: [Tab, string][] = [['overview', 'Overview'], ['calendar', 'Calendar'], ['stays', 'Stays'], ['transport', 'Transport'], ['map', 'Map'], ...(past ? [['memories', 'Memories'] as [Tab, string]] : [])]
 
+  const onMap = look === 'map'
+  const where = place.at === 'trip' && trip ? place.tab : place.at === 'settings' ? 'settings' : 'trips'
+
   return (
     <Context value={context}>
-      <div className="app">
+     <AroundContext value={onMap ? around : null}>
+      <div className={'app' + (onMap ? ` map-look on-${where}` : '')}>
+        {onMap && where !== 'map' && <Backdrop trip={trip} at={where} lit={lit} />}
+        {onMap && <div className="column" ref={setColumn} />}
         {update.step === 'ready' && !later && (
           <div className="update" role="status">
             <span>Version {update.version} is ready.</span>
@@ -104,13 +119,10 @@ export function App() {
         )}
 
         {trip && place.at === 'trip' && place.tab === 'recap' ? <Recap key={trip.id} trip={trip} /> : trip && place.at === 'trip' ? <>
-          <Bar at="trip" title={trip.name} dates={rangeLabel(trip.startDate, trip.endDate)}>
-            <nav aria-label="Trip">
-              {tabs.map(([tab, label]) => <button key={tab} aria-current={place.tab === tab ? 'page' : undefined} onClick={() => setPlace({ at: 'trip', id: trip.id, tab })}>{label}</button>)}
-              <button onClick={() => context.editTrip(trip)}>Edit trip</button>
-            </nav>
-            {past && <button className="main-button" onClick={() => setPlace({ at: 'trip', id: trip.id, tab: 'recap' })}>Back to recap</button>}
-          </Bar>
+          <Bar at="trip" title={trip.name} dates={rangeLabel(trip.startDate, trip.endDate)} about={<TripAbout trip={trip} />}
+            tabs={tabs.map(([tab, label]) => <button key={tab} aria-current={place.tab === tab ? 'page' : undefined} onClick={() => setPlace({ at: 'trip', id: trip.id, tab })}>{label}</button>)}
+            actions={<button className={onMap ? 'plain-button' : undefined} onClick={() => context.editTrip(trip)}>Edit trip</button>}
+            back={past && <button className="main-button" onClick={() => setPlace({ at: 'trip', id: trip.id, tab: 'recap' })}>Back to recap</button>} />
           <main className={'page' + (place.tab === 'overview' ? ' overview' : place.tab === 'map' ? ' map-page' : '')}>
             {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'map' ? <TripMap key={trip.id} trip={trip} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} />
               : place.tab === 'transport' ? <Transport key={trip.id} trip={trip} start={place.part} /> : place.tab === 'memories' ? <Memories key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
@@ -131,6 +143,7 @@ export function App() {
           )}
         </div>
       </div>
+     </AroundContext>
     </Context>
   )
 }

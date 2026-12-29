@@ -269,7 +269,15 @@ export interface Proposal {
   set: Record<string, unknown>
 }
 
+/** How the app looks. Every look comes in every colour. */
+export const LOOKS = ['classic', 'map'] as const
+export type Look = (typeof LOOKS)[number]
+export const COLOURS = ['original', 'lagoon', 'terracotta', 'forest', 'winter', 'oldmap', 'night', 'campfire'] as const
+export type Colour = (typeof COLOURS)[number]
+
 export interface Settings {
+  look: Look
+  colour: Colour
   time24: boolean
   dateFormat: DateFormat
   distance: 'km' | 'miles'

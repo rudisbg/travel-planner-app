@@ -13,7 +13,7 @@ Electron, React and TypeScript, with SQLite through Node's own `node:sqlite`. Ne
 
 - `src/shared`: dates, costs, comparing stays, transport, the one-sentence reader and the calendar file. No Electron in here.
 - `src/main`: storage, backup, the AI folder, finding places and exchange rates. All saved data passes the checks in `src/shared/validate.ts`.
-- `src/renderer`: the screens. The map is in `src/renderer/src/map`, with its colours in `style.ts`, and the Transport tab in `src/renderer/src/transport`. Colours, lettering and button shapes are in `src/renderer/src/theme.css`.
+- `src/renderer`: the screens. The map is in `src/renderer/src/map`, with its colours in `style.ts`, and the Transport tab in `src/renderer/src/transport`. Colours, lettering and button shapes are in `src/renderer/src/theme.css`, one block for each look and colour. Classic is laid out in `app.css`; the Map look adds `map-look.css` and the screens in `src/renderer/src/maplook`.
 
 The app uses these services, all free and without an account:
 

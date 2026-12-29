@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { AddLayerObject, GeoJSONSource, Map as Drawn, PositionAnchor } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { DistanceUnit, Point } from '../../../shared/spots'
+import { useApp } from '../app-context'
 import type * as Engine from './engine'
 
 type Corners = [[number, number], [number, number]]
@@ -27,6 +28,7 @@ export function MapView({ label, corners, padding, remember, unit, className = '
   /** Buttons and boxes that lie on the map without moving with it. */
   over?: ReactNode
 }) {
+  const { look, colour } = useApp().data.settings
   const box = useRef<HTMLDivElement>(null)
   const [drawn, setDrawn] = useState<{ map: Drawn; engine: typeof Engine } | null>(null)
   const [state, setState] = useState<'fine' | 'offline' | 'impossible'>('fine')
@@ -43,7 +45,7 @@ export function MapView({ label, corners, padding, remember, unit, className = '
       if (gone) return
       const old = remember === undefined ? undefined : lastView.get(remember)
       try {
-        map = engine.draw(box.current!, {
+        map = engine.draw(box.current!, look, {
           interactive: moving, ...(old ?? (corners ? { bounds: corners, fitBoundsOptions: { padding, maxZoom: 11 } } : { center: [12, 47], zoom: 3 }))
         })
       } catch {
@@ -51,9 +53,9 @@ export function MapView({ label, corners, padding, remember, unit, className = '
         return
       }
       const drawing = map
-      const look = (): void => { if (remember !== undefined) inView.set(remember, { lat: drawing.getCenter().lat, lon: drawing.getCenter().wrap().lng, zoom: drawing.getZoom() }) }
-      look()
-      drawing.on('moveend', look)
+      const seeing = (): void => { if (remember !== undefined) inView.set(remember, { lat: drawing.getCenter().lat, lon: drawing.getCenter().wrap().lng, zoom: drawing.getZoom() }) }
+      seeing()
+      drawing.on('moveend', seeing)
       drawing.on('style.load', () => { if (!gone) setDrawn({ map: drawing, engine }) })
       // On a small picture the full credits would cover the route, so they wait behind their button.
       if (!moving) drawing.once('idle', () => {
@@ -81,9 +83,9 @@ export function MapView({ label, corners, padding, remember, unit, className = '
       setDrawn(null)
       map?.remove()
     }
-    // The map is drawn once. Later changes go through the effects below.
+    // The map is drawn once for each look. Later changes go through the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt])
+  }, [attempt, look, colour])
 
   const first = useRef(shown)
   useEffect(() => {
@@ -169,7 +171,7 @@ export function Mark({ at, anchor = 'center', front = false, onDrop, children }:
 export interface Line { points: [lon: number, lat: number][]; dashed?: boolean }
 
 /** Draws lines on the map, under the marks. Dashed ones are drawn with gaps. */
-export function Lines({ id, lines, color, width, opacity = 1 }: { id: string; lines: Line[]; color: string; width: number; opacity?: number }) {
+export function Lines({ id, lines, color, width, opacity = 1, solid = false }: { id: string; lines: Line[]; color: string; width: number; opacity?: number; solid?: boolean }) {
   const map = useMap()
   const data = JSON.stringify({
     type: 'FeatureCollection',
@@ -178,7 +180,7 @@ export function Lines({ id, lines, color, width, opacity = 1 }: { id: string; li
   useEffect(() => {
     const layer = (dashed: boolean): AddLayerObject => ({
       id: id + (dashed ? '-dashed' : ''), type: 'line', source: id, filter: ['==', ['get', 'dashed'], dashed], layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': color, 'line-width': width, 'line-opacity': opacity, ...(dashed ? { 'line-dasharray': [1.6, 2.4] } : {}) }
+      paint: { 'line-color': color, 'line-width': width, 'line-opacity': opacity, ...(dashed && !solid ? { 'line-dasharray': [1.6, 2.4] } : {}) }
     })
     map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
     map.addLayer(layer(false))
@@ -189,7 +191,7 @@ export function Lines({ id, lines, color, width, opacity = 1 }: { id: string; li
       for (const l of [id, id + '-dashed']) if (map.getLayer(l)) map.removeLayer(l)
       map.removeSource(id)
     }
-  }, [map, id, color, width, opacity])
-  useEffect(() => { map.getSource<GeoJSONSource>(id)?.setData(JSON.parse(data)) }, [map, id, data, color, width, opacity])
+  }, [map, id, color, width, opacity, solid])
+  useEffect(() => { map.getSource<GeoJSONSource>(id)?.setData(JSON.parse(data)) }, [map, id, data, color, width, opacity, solid])
   return null
 }

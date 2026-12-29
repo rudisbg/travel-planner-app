@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { SPOT_COLORS } from '../../../shared/kml'
 import type { Point, RouteStop, SpotType } from '../../../shared/spots'
 import type { Spot } from '../../../shared/types'
+import { themed } from '../look'
 import { Lines, Mark, useMap, type Line } from './MapView'
 import { withoutNames } from './style'
 import type { MapWay, Passing } from './use-route'
@@ -17,11 +18,14 @@ const PICTURES: Record<SpotType, string> = {
   relax: 'M2.5 12.5H13.5 M5 9.500q-1.400-1.500 0-3t0-3 M8 9.500q-1.400-1.500 0-3t0-3 M11 9.500q-1.400-1.500 0-3t0-3',
   shop: 'M3 5.5H13L12 13.5H4Z M5.5 5.5V4.5A2.5 2.5 0 0 1 10.5 4.5V5.5'
 }
-const LINE = { fill: 'none', stroke: '#fff', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
+/** What has no type is in the colour of what is booked. */
+const paint = (type: SpotType | ''): string => (type ? SPOT_COLORS[type] : 'var(--booked-fill)')
+const ink = (type: SpotType | ''): string => (type ? '#fff' : 'var(--booked-text)')
+const LINE = { fill: 'none', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
 /** The round sign of a type of place, as in the list. */
 export const TypeDot = ({ type }: { type: SpotType | '' }) => (
-  <span className="dot" style={{ background: SPOT_COLORS[type || 'route'] }}><svg viewBox="0 0 16 16" width="17" height="17" {...LINE} aria-hidden="true"><path d={type ? PICTURES[type] : PLAIN} /></svg></span>
+  <span className="dot" style={{ background: paint(type) }}><svg viewBox="0 0 16 16" width="17" height="17" {...LINE} stroke={ink(type)} aria-hidden="true"><path d={type ? PICTURES[type] : PLAIN} /></svg></span>
 )
 
 /** What a pin shows: a saved place, or a thing to do from the calendar. */
@@ -33,8 +37,8 @@ export const Pin = ({ spot, picked, onPick, onDrop }: { spot: Pinned; picked: bo
   <Mark at={spot} anchor="bottom" front={picked} onDrop={onDrop}>
     <button className="pin" aria-label={[spot.name, spot.kind].filter(Boolean).join(', ')} aria-pressed={picked} onClick={onPick}>
       <svg viewBox="0 0 34 44" width="34" height="44" aria-hidden="true">
-        <path d="M17 43C9 32 2 25 2 16.500a15 15 0 0 1 30 0C32 25 25 32 17 43z" fill={SPOT_COLORS[spot.type || 'route']} stroke="#fff" strokeWidth="2" />
-        <g transform="translate(8.500 8) scale(1.060)" {...LINE}><path d={spot.type ? PICTURES[spot.type] : PLAIN} /></g>
+        <path d="M17 43C9 32 2 25 2 16.500a15 15 0 0 1 30 0C32 25 25 32 17 43z" fill={paint(spot.type)} stroke="#fff" strokeWidth="2" />
+        <g transform="translate(8.500 8) scale(1.060)" {...LINE} stroke={ink(spot.type)}><path d={spot.type ? PICTURES[spot.type] : PLAIN} /></g>
       </svg>
       <span>{spot.name}</span>
     </button>
@@ -51,10 +55,13 @@ const lines = (ways: MapWay[]): Line[] => ways.flatMap((w) => w.lines.map((point
  * The way from place to place, along the roads, rails and water it takes. A part that has no transport yet is drawn with
  * gaps. With "lit" one part stands out from the others.
  */
-export function Route({ route, passing = [], ways, lit = null, onPick, onDrop }: {
+export function Route({ route, passing = [], ways, lit = null, quiet = false, onPick, onDrop }: {
   route: RouteStop[]; passing?: Passing[]; ways: MapWay[]; lit?: string | null; onPick?: (name: string) => void; onDrop?: (name: string, at: Point) => void
+  /** Leaves out the names of the stops, when something else on the map tells them. */
+  quiet?: boolean
 }) {
   const map = useMap()
+  const color = themed('route'), edge = themed('route-case')
   const [, redraw] = useState(0)
   useEffect(() => {
     const again = (): void => redraw((n) => n + 1)
@@ -69,8 +76,9 @@ export function Route({ route, passing = [], ways, lit = null, onPick, onDrop }:
   // A place that the trip comes back to gets one dot.
   const once = route.filter((s, i) => route.findIndex((o) => o.lat === s.lat && o.lon === s.lon) === i)
   return <>
-    <Lines id="route-rest" color={SPOT_COLORS.route} width={3.5} opacity={0.35} lines={lit === null ? [] : lines(ways.filter((w) => w.key !== lit))} />
-    <Lines id="route" color={SPOT_COLORS.route} width={4} lines={lines(ways.filter((w) => lit === null || w.key === lit))} />
+    {edge !== 'none' && <Lines id="route-edge" color={edge} width={8} opacity={0.85} solid lines={lines(ways.filter((w) => lit === null || w.key === lit))} />}
+    <Lines id="route-rest" color={color} width={3.5} opacity={0.35} lines={lit === null ? [] : lines(ways.filter((w) => w.key !== lit))} />
+    <Lines id="route" color={color} width={edge === 'none' ? 4 : 4.5} lines={lines(ways.filter((w) => lit === null || w.key === lit))} />
     {passing.map((s, i) => (
       <Mark key={'by ' + s.name} at={s} onDrop={onDrop && !s.change ? (at) => onDrop(s.name, at) : undefined}>
         <div className={'stop-dot' + (s.change ? ' change' : ' booked') + (above(route.length + i) ? ' above' : '')}><i /><b>{s.name}</b></div>
@@ -78,7 +86,7 @@ export function Route({ route, passing = [], ways, lit = null, onPick, onDrop }:
     ))}
     {once.map((s) => {
       const look = 'stop-dot' + (s.booked ? ' booked' : '') + (above(route.indexOf(s)) ? ' above' : '')
-      const inside = <><i /><b>{s.name}</b></>
+      const inside = <><i />{!quiet && <b>{s.name}</b>}</>
       return <Mark key={s.name} at={s} onDrop={onDrop && ((at) => onDrop(s.name, at))}>{onPick ? <button className={look} onClick={() => onPick(s.name)}>{inside}</button> : <div className={look}>{inside}</div>}</Mark>
     })}
   </>

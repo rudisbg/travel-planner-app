@@ -20,9 +20,7 @@ export function Trips() {
     if (id) go({ at: 'trip', id, tab: 'overview' })
   }
   return <>
-    <Bar at="trips" title="Your trips">
-      {data.trips.length > 0 && <button className="main-button" onClick={() => editTrip(null)}>Start a new trip</button>}
-    </Bar>
+    <Bar at="trips" title="Your trips" actions={data.trips.length > 0 && <button className="main-button" onClick={() => editTrip(null)}>Start a new trip</button>} />
     <main className="page stack">
       <Proposals />
       {!data.trips.length && (

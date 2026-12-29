@@ -21,7 +21,11 @@ export interface Ride {
   /** What is written under it when it has no time. */
   name: string
 }
-export interface Bed { key: string; name: string; from: string; to: string }
+export interface Bed {
+  key: string; name: string; from: string; to: string
+  /** Where it is, when its name is something else. */
+  place?: string
+}
 /** A rental car. A day without a known time counts as a whole one, and is drawn as not sure. */
 export interface Wheels { key: string; from: string; start: string | null; to: string; end: string | null; sure: boolean }
 
@@ -91,13 +95,14 @@ export function lineOf(trip: { startDate: string; endDate: string }, weeks: stri
 
   // ---- where each place begins and ends
   const on = (day: string): Placed[] => placed.filter((p) => p.ride.day === day || p.ride.endDay === day)
+  const town = (bed: Bed): string => bed.place ?? bed.name
   const spans = beds.map((bed, i) => {
     const before = beds[i - 1], next = beds[i + 1]
-    const come = on(bed.from).filter((p) => sameTown(p.ride.to, bed.name) || !sameTown(p.ride.from, bed.name))
-    const arrival = come.findLast((p) => sameTown(p.ride.to, bed.name)) ?? come.at(-1)
-    const leave = on(bed.to).filter((p) => sameTown(p.ride.from, bed.name) || !sameTown(p.ride.to, bed.name))
-    const nextArrival = next && leave.findLast((p) => sameTown(p.ride.to, next.name))
-    const departure = leave.findLast((p) => sameTown(p.ride.from, bed.name) && (!nextArrival || p.from <= nextArrival.from)) ?? leave[0]
+    const come = on(bed.from).filter((p) => sameTown(p.ride.to, town(bed)) || !sameTown(p.ride.from, town(bed)))
+    const arrival = come.findLast((p) => sameTown(p.ride.to, town(bed))) ?? come.at(-1)
+    const leave = on(bed.to).filter((p) => sameTown(p.ride.from, town(bed)) || !sameTown(p.ride.to, town(bed)))
+    const nextArrival = next && leave.findLast((p) => sameTown(p.ride.to, town(next)))
+    const departure = leave.findLast((p) => sameTown(p.ride.from, town(bed)) && (!nextArrival || p.from <= nextArrival.from)) ?? leave[0]
     return {
       bed, from: arrival?.to ?? at(bed.from) + (before || bed.from > trip.startDate ? 0.5 : 0), to: departure?.from ?? at(bed.to) + (next || bed.to < trip.endDate ? 0.5 : 1),
       divided: Boolean(before) && !arrival, came: come[0]?.from ?? null, left: leave.at(-1)?.to ?? null

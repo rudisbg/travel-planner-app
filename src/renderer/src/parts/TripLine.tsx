@@ -33,7 +33,7 @@ export function TripDays({ trip, label, least, className = '', footer, children 
 }
 
 export interface RideLook { icon: IconName; look: 'booked' | 'planned' | 'gap'; label: string; pressed: boolean; open: () => void }
-export interface BedLook { look: 'booked' | 'none'; title: string; pressed?: boolean; open?: () => void }
+export interface BedLook { look: 'booked' | 'compare' | 'none'; title: string; pressed?: boolean; open?: () => void }
 export interface CarLook { look: 'booked' | 'planned'; name: string; title: string; pressed: boolean; open: () => void }
 
 /** One week of the line through the trip: light green where you stay, and a dark square with its picture for each flight, train or bus. */
@@ -49,7 +49,8 @@ export function useTripLine({ trip, width: start, rides, beds, cars, ride, bed, 
   const [width, setWidth] = useState(start)
   useLayoutEffect(() => {
     const see = new ResizeObserver(([entry]) => { const now = Math.round(entry!.contentRect.width); if (now > 0) setWidth(now) })
-    see.observe(box.current!)
+    // The Map look draws its calendar without this line.
+    if (box.current) see.observe(box.current)
     return () => see.disconnect()
   }, [])
   const rows = calendarRows(trip)

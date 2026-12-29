@@ -15,6 +15,7 @@ import { costLines } from '../parts/cost-text'
 import { CurrencySelect } from '../parts/controls'
 import { Check, NotesField, NumberField, Switch, TextField, TimeField } from '../parts/fields'
 import { Icon, iconOfWay } from '../parts/Icon'
+import { Side, useLight, useOnMap } from '../parts/Side'
 import { useDraft } from '../parts/use-draft'
 import { CityCard, blankCity } from './CityCard'
 import { DayLine } from './DayLine'
@@ -41,6 +42,7 @@ export interface Editing {
 export function Transport({ trip, start }: { trip: Trip; start?: string }) {
   const { data, act } = useApp()
   const ex = useExchange()
+  const onMap = useOnMap()
   const found = useRoute(trip)
   const { list, route, passing } = found
   const items = data.items.filter((i) => i.tripId === trip.id)
@@ -61,10 +63,12 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
   const gaps = parts.filter((p) => p.state === 'gap').length
   const waiting = parts.filter((p) => p.state === 'picked').length
   const cost = transportCost(trip, list, parts, plan, ex)
+  useLight(part?.key ?? null)
   const showPart = (p: Part): void => show({ part: p.key }, p.state === 'gap')
 
   return (
-    <div className="stack">
+    <div className="stack transport">
+      <Side label="Getting around">
       <div className="row stays-head">
         <div>
           <h2>Getting around</h2>
@@ -78,20 +82,21 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
           </div>
         </div>
       </div>
+      </Side>
 
       <div className="around-top">
         <DayLine trip={trip} list={list} plan={plan} parts={parts} items={items} open={part?.key} onPart={showPart} />
-        <div className="mini route">
+        {!onMap && <div className="mini route">
           {route.length
             ? <MapView label="Route of the trip" corners={cornersOf([...route, ...passing])} padding={{ top: 40, bottom: 94, left: 64, right: 64 }} unit={data.settings.distance}><Route route={route} passing={passing} ways={found.ways} lit={litKey(part, found)} /></MapView>
             : <p>The route shows here once its places are on the map.</p>}
           {route.length > 0 && <button aria-label="Enlarge the map" onClick={() => setLarge(true)}><i><Icon name="grow" size={20} /></i></button>}
           {route.length > 0 && <MapNote part={part} ways={found.ways} />}
-        </div>
+        </div>}
       </div>
 
       <div className="around">
-        <nav className="card journey num" aria-label="Journey">
+        <Journey onMap={onMap}>
           {parts.map((p) => {
             const stretch = list[p.index]
             const days = stretch && daysIn(list, stretch.name)
@@ -108,7 +113,7 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
               )
             ]
           })}
-        </nav>
+        </Journey>
         <div className="around-right">
           {part && <PartCard key={part.key} part={part} editing={editing} menu={menu} onMenu={setMenu} />}
           {part?.rental && <RentalCard key={part.rental.id} rental={part.rental} editing={editing} />}
@@ -119,6 +124,10 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
     </div>
   )
 }
+
+const Journey = ({ onMap, children }: { onMap: boolean; children: ReactNode }) => (onMap
+  ? <Side className="journey-box"><nav className="journey num" aria-label="Journey">{children}</nav></Side>
+  : <nav className="card journey num" aria-label="Journey">{children}</nav>)
 
 /** The part to point out on the map. A part to or from home isn't on it. */
 const litKey = (part: Part | undefined, { ways }: TripRoute): string | null => ways.find((w) => w.key === part?.key && w.lines.length)?.key ?? null

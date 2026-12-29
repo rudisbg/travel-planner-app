@@ -1,6 +1,7 @@
 import { AttributionControl, Map, Marker, ScaleControl, addProtocol, setWorkerUrl, type MapOptions } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import contours from 'maplibre-contour'
+import type { Look } from '../../../shared/types'
 import { HEIGHTS, mapStyle } from './style'
 
 // Everything that draws the map. It is large, so it is only loaded once a map is shown.
@@ -14,8 +15,8 @@ const lines = heights.contourProtocolUrl({
   contourLayer: 'contours', elevationKey: 'ele', levelKey: 'level', extent: 4096, buffer: 1
 })
 
-export function draw(container: HTMLElement, options: Partial<MapOptions>): Map {
-  const map = new Map({ container, style: mapStyle(lines), attributionControl: false, dragRotate: false, maxPitch: 0, maxZoom: 18, fadeDuration: 150, ...options })
+export function draw(container: HTMLElement, look: Look, options: Partial<MapOptions>): Map {
+  const map = new Map({ container, style: mapStyle(look, lines), attributionControl: false, dragRotate: false, maxPitch: 0, maxZoom: 18, fadeDuration: 150, ...options })
   map.touchZoomRotate.disableRotation()
   map.keyboard.disableRotation()
   map.addControl(new AttributionControl({ compact: true }), 'bottom-right')

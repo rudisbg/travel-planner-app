@@ -1,17 +1,20 @@
+import { useEffect } from 'react'
 import { daysBetween } from '../../../shared/dates'
-import type { Ride, Wheels } from '../../../shared/line'
+import type { Bed, Ride, Wheels } from '../../../shared/line'
 import { money } from '../../../shared/money'
 import type { Stretch } from '../../../shared/places'
 import { offerTotal, partTitle, pickedOffer, rentalSpan, timingOf, wayOf, type Part, type Transport } from '../../../shared/transport'
 import { TRAVEL_KINDS, type Item, type Trip } from '../../../shared/types'
 import { useTime } from '../app-context'
 import { iconOfWay } from '../parts/Icon'
-import { TripDays, useTripLine, type CarLook } from '../parts/TripLine'
+import { TripDays, useTripLine, type BedLook, type CarLook } from '../parts/TripLine'
 import { partName } from './Transport'
 
 /** The days of the trip with the line of places, and what brings you there at its real time. */
-export function DayLine({ trip, list, plan, parts, items, open, onPart }: {
+export function DayLine({ trip, list, plan, parts, items, open, onPart, nights }: {
   trip: Trip; list: Stretch[]; plan: Transport; parts: Part[]; items: Item[]; open: string | undefined; onPart: (part: Part) => void
+  /** What the line tells about each night, instead of only the place. */
+  nights?: (Bed & BedLook)[]
 }) {
   const time = useTime()
   const times = (start: string | null, end: string | null): string => [start, end].flatMap((t) => (t ? [time(t)] : [])).join(' – ')
@@ -59,9 +62,12 @@ export function DayLine({ trip, list, plan, parts, items, open, onPart }: {
     })
   }
 
+  // On the Map look a long trip scrolls in a low box, where the part you picked may be out of view.
+  useEffect(() => { if (open) document.querySelector('.on-transport .days .ride[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' }) }, [open])
+
   const line = useTripLine({
     trip, width: 810, rides: rides.map((r) => r.ride), cars: cars.map((c) => c.wheels),
-    beds: list.map((s, i) => ({ key: s.from + s.name, name: s.name, from: s.from, to: list[i + 1]?.from ?? trip.endDate })),
+    beds: nights ?? list.map((s, i) => ({ key: s.from + s.name, name: s.name, from: s.from, to: list[i + 1]?.from ?? trip.endDate })),
     ride: (key) => {
       const { part, item, ride } = rides.find((r) => r.ride.key === key)!
       return {
@@ -69,7 +75,7 @@ export function DayLine({ trip, list, plan, parts, items, open, onPart }: {
         label: [partTitle(part), item?.title ?? partName(part), times(ride.start, ride.end)].filter(Boolean).join(', '), pressed: part.key === open, open: () => onPart(part)
       }
     },
-    bed: (key) => ({ look: 'booked', title: list.find((s) => s.from + s.name === key)!.name }),
+    bed: (key) => nights?.find((n) => n.key === key) ?? ({ look: 'booked', title: list.find((s) => s.from + s.name === key)!.name }),
     car: (key) => cars.find((c) => c.wheels.key === key)!.look
   })
   return <TripDays trip={trip} label="The trip by day" least={96}>{(_, r) => line(r)}</TripDays>

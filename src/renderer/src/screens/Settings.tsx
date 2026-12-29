@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { DATE_FORMATS, dateStyle, fullDay } from '../../../shared/dates'
-import type { UpdateState } from '../../../shared/types'
+import type { Colour, Look, UpdateState } from '../../../shared/types'
 import { firstTab, useApp } from '../app-context'
 import { Bar } from '../parts/Bar'
 import { Choices, CurrencySelect } from '../parts/controls'
@@ -8,6 +8,8 @@ import { NOTES, NotesList } from '../parts/PatchNotes'
 import { Heading } from '../parts/Heading'
 import { SAMPLES, addSampleTrip } from '../sample'
 
+const LOOKS: [Look, name: string, about: string][] = [['classic', 'Classic', 'Boxes on a coloured page'], ['map', 'Map', 'Your trip on a big map']]
+const COLOUR_NAMES: [Colour, string][] = [['original', 'Original'], ['lagoon', 'Lagoon'], ['terracotta', 'Terracotta'], ['forest', 'Forest'], ['winter', 'Winter'], ['oldmap', 'Old map'], ['night', 'Night'], ['campfire', 'Campfire']]
 const YES_NO = [['yes', 'On'], ['no', 'Off']] as const
 
 function updateText(update: UpdateState): string {
@@ -62,6 +64,18 @@ export function SettingsPage() {
     <main className="page stack settings">
       <Heading>How it looks</Heading>
       <section className="card">
+        <div className="looks" role="group" aria-label="Look">
+          {LOOKS.map(([look, name, about]) => (
+            <button key={look} aria-pressed={s.look === look} onClick={() => void act('changeSettings', { look })}><img src={`./looks/${look}.jpg`} alt="" /><b>{name}</b>{about}</button>
+          ))}
+        </div>
+        <div className="setting stacked"><div className="what"><b>Colours</b></div>
+          <div className="colours" role="group" aria-label="Colours">
+            {COLOUR_NAMES.map(([colour, name]) => (
+              // Each one is painted in its own colours, by the same rules as the page.
+              <button key={colour} aria-pressed={s.colour === colour} onClick={() => void act('changeSettings', { colour })}><i data-look={s.look} data-colour={colour} />{colour === 'original' && s.look === 'classic' ? 'Sage' : name}</button>
+            ))}
+          </div></div>
         <div className="setting"><div className="what"><b>Text size</b></div>
           <Choices label="Text size" options={[[100, 'Normal'], [115, 'Larger'], [130, 'Largest']]} value={s.textSize} onPick={(textSize) => void act('changeSettings', { textSize })} /></div>
         <div className="setting"><div className="what"><b>Stronger contrast</b></div>
@@ -145,7 +159,7 @@ export function SettingsPage() {
             : update.step !== 'off' && <button className="plain-button" disabled={update.step === 'checking' || update.step === 'downloading'} onClick={() => void act('checkForUpdate')}>Check for a new version</button>}
         </div>
         {NOTES.map((n) => <details key={n.version} className="setting"><summary>What was new in {n.version}</summary><NotesList notes={n} /></details>)}
-        <p className="soft">Cover photos from the Ubuntu wallpapers, cropped. CC BY-SA 4.0: hills by arman1992, fjord by madsrh, green lake by Uday Nakade, Mount Fuji by João Amaral, river houses by Keanu Kerr, larches by mendhak. CC BY 2.0: canyon by Rihards Vilks, poppies by Γιωργος Αργυροπουλος. Lettering: National Park, SIL Open Font License. Map and routes: OpenFreeMap, © OpenMapTiles, data from © OpenStreetMap contributors. Heights: Terrain Tiles on AWS. Place search: Photon by komoot. Cities: GeoNames, CC BY 4.0. Exchange rates: Frankfurter, from central banks.</p>
+        <p className="soft">Cover photos from the Ubuntu wallpapers, cropped. CC BY-SA 4.0: hills by arman1992, fjord by madsrh, green lake by Uday Nakade, Mount Fuji by João Amaral, river houses by Keanu Kerr, larches by mendhak. CC BY 2.0: canyon by Rihards Vilks, poppies by Γιωργος Αργυροπουλος. Lettering: National Park and Figtree, SIL Open Font License. Map and routes: OpenFreeMap, © OpenMapTiles, data from © OpenStreetMap contributors. Heights: Terrain Tiles on AWS. Place search: Photon by komoot. Cities: GeoNames, CC BY 4.0. Exchange rates: Frankfurter, from central banks.</p>
       </section>
     </main>
   </>

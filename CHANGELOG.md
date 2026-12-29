@@ -2,6 +2,24 @@
 
 What changed in each version of the travel planner, newest first.
 
+## 0.5.2
+
+### New
+
+- **A second look, Map.** Your trip on one big map that fills the window, with everything else in soft white boxes on top of it: the places with what you planned there, a week by the hour in the Calendar, and your trips as pins on a world map. Pick it in Settings, under How it looks. Classic, the look you know, stays the default.
+- **Seven more colours for both looks:** Lagoon, Terracotta, Forest, Winter, Old map, Night and Campfire. The map changes along. You pick the look and the colour separately.
+- **Drag plans without a time** to where you want them in the day, or to another day. A plan stays right behind the one you dropped it behind, also when that one gets another time. Something without a day can be dragged onto one. With the keyboard, use Alt and the arrow keys.
+
+### Changed
+
+- The sentence box takes the place out of the name. `Harbour concert at Pier Hall jun 17` becomes "Harbour concert" with the place Pier Hall.
+- Meals without a time stand where they usually are in the day: breakfast, brunch, lunch and dinner come between your other plans. This only sets the order, no time is filled in. A time you type, or a spot you drag it to, wins.
+- Stronger contrast works in every colour.
+
+### Fixed
+
+- The line through the days no longer gets a scrollbar when the last trip home ends at the edge.
+
 ## 0.5.1
 
 ### New

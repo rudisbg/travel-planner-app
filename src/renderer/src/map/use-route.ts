@@ -95,6 +95,24 @@ export function useRoute(trip: Trip): TripRoute {
   return { ...around, route, passing, missing: missing.filter((name) => !sameName(name, trip.name)), ways }
 }
 
+/** Quietly looks up where the places of all trips are, for the map that shows every trip. */
+export function useFoundPlaces(): void {
+  const { data } = useApp()
+  const unknown = JSON.stringify(data.trips.flatMap((trip) => {
+    const at = data.places.filter((p) => p.tripId === trip.id)
+    const names = [...new Set([...aroundTrip(data, trip).list.map((s) => s.name), ...trip.destinations.split(',').map((n) => n.trim())])]
+    const fresh = names.filter((n) => n && !at.some((p) => sameName(p.name, n)))
+    return fresh.length ? [[trip.id, fresh]] : []
+  }))
+  useEffect(() => {
+    for (const [tripId, names] of JSON.parse(unknown) as [string, string[]][]) {
+      const fresh = names.filter((name) => !asked.has(tripId + name))
+      for (const name of fresh) asked.add(tripId + name)
+      if (fresh.length) void window.planner.call('findPlaces', tripId, fresh)
+    }
+  }, [unknown])
+}
+
 function modeOf(way: Way | null): PathMode | 'air' {
   return way === 'flight' ? 'air' : way === 'train' ? 'rail' : way === 'boat' ? 'water' : way === 'bike' ? 'bike' : way === 'walk' ? 'foot' : 'road'
 }

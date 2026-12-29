@@ -10,6 +10,7 @@ import { costLines } from '../parts/cost-text'
 import { RATING_LABEL } from '../parts/StayForm'
 import { Stepper } from '../parts/fields'
 import { PlaceField } from '../parts/PlaceField'
+import { Side } from '../parts/Side'
 import { TripDays } from '../parts/TripLine'
 import { Heading } from '../parts/Heading'
 
@@ -53,6 +54,7 @@ export function Stays({ trip }: { trip: Trip }) {
 
   return (
     <div className="stack">
+      <Side label="Where to sleep">
       <div className="row stays-head">
         <div>
           <h2>Where to sleep</h2>
@@ -67,8 +69,10 @@ export function Stays({ trip }: { trip: Trip }) {
           </div>
         </div>
       </div>
+      </Side>
 
-      <div className="row" role="group" aria-label="Plans">
+      <Side label="Plans">
+      <div className="row plans" role="group" aria-label="Plans">
         {plans.map((p, i) => {
           const c = planCost(p, items, trip.people, ex)
           return (
@@ -83,6 +87,7 @@ export function Stays({ trip }: { trip: Trip }) {
         </>}
         {plans.length > 1 && <button className="link-button" onClick={() => void removePlan()}>Remove plan {planLetter(plans.indexOf(plan))}</button>}
       </div>
+      </Side>
 
       {leftOut.length > 0 && (
         <p>

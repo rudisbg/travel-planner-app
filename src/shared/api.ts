@@ -79,7 +79,7 @@ export interface Actions {
   exportCalendar(tripId: string, bookedOnly: boolean): Promise<string | null>
   openGoogleImport(): Promise<void>
   openLink(url: string): Promise<void>
-  changeSettings(changes: Partial<Pick<Settings, 'time24' | 'dateFormat' | 'distance' | 'temperature' | 'currency' | 'textSize' | 'strongContrast' | 'aiShareReferences'>>): void
+  changeSettings(changes: Partial<Pick<Settings, 'look' | 'colour' | 'time24' | 'dateFormat' | 'distance' | 'temperature' | 'currency' | 'textSize' | 'strongContrast' | 'aiShareReferences'>>): void
   /** Gets the newest exchange rates now. */
   refreshRates(): Promise<void>
   backUp(): Promise<string | null>

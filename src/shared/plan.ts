@@ -11,7 +11,7 @@ export interface Entry {
 
 /** When people usually eat. This only decides where a meal without a time stands in its day, and it is never shown. */
 const MEALS: [RegExp, string][] = [[/\bbreakfast\b/i, '08:00'], [/\bbrunch\b/i, '11:00'], [/\blunch\b/i, '13:00'], [/\b(?:dinner|supper)\b/i, '19:00']]
-const usualTime = ({ item, part }: Entry): string | null =>
+export const usualTime = ({ item, part }: Entry): string | null =>
   (part === 'start' && !TRAVEL_KINDS.includes(item.kind) && MEALS.find(([word]) => word.test(item.title))?.[1]) || null
 
 const byTime = (a: Entry, b: Entry): number =>

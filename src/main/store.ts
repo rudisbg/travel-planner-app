@@ -51,6 +51,7 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
 ]
 
 const DEFAULTS: Settings = {
+  look: 'classic', colour: 'original',
   time24: true, dateFormat: '31/12/2027', distance: 'km', temperature: 'celsius', currency: 'EUR', rates: null, textSize: 100, strongContrast: false,
   aiFolder: null, aiShareReferences: false, backupFolder: null, lastBackup: null, seenVersion: null
 }

@@ -11,6 +11,7 @@ import { Route } from '../map/marks'
 import { useRoute } from '../map/use-route'
 import { Bar } from '../parts/Bar'
 import { Icon, iconOf } from '../parts/Icon'
+import { Side, useOnMap } from '../parts/Side'
 import { Stars } from '../parts/Stars'
 
 /** "03/10 to 05/10, 2 nights" */
@@ -23,6 +24,7 @@ interface Look { photo: Photo; name: string }
 /** The page of a trip that is over: where it went, what it was like and what it cost. */
 export function Recap({ trip }: { trip: Trip }) {
   const { data, act, go } = useApp()
+  const onMap = useOnMap()
   const ex = useExchange()
   const found = useRoute(trip)
   const items = data.items.filter((i) => i.tripId === trip.id)
@@ -54,10 +56,10 @@ export function Recap({ trip }: { trip: Trip }) {
   const perPerson = trip.people > 1 ? 'per person' : 'in all'
 
   return <>
-    <Bar at="trip" title="Past trip">
-      <button className="main-button row" onClick={() => go({ at: 'trip', id: trip.id, tab: 'memories' })}><Icon name="pen" size={20} />Edit trip</button>
-    </Bar>
-    <div className="hero">
+    <Bar at="trip" title={onMap ? trip.name : 'Past trip'} dates={onMap ? rangeLabel(trip.startDate, trip.endDate) : undefined}
+      about={<>{memories.who && <div>With {memories.who}</div>}{rating !== null && <div className="row"><Stars rating={rating} size={24} /><b>{rating} of 5</b></div>}</>}
+      actions={<button className="main-button row" onClick={() => go({ at: 'trip', id: trip.id, tab: 'memories' })}><Icon name="pen" size={20} />Edit trip</button>} />
+    {!onMap && <div className="hero">
       <img src={coverUrl(trip.cover)} alt="" />
       <div>
         <h2>{trip.name}</h2>
@@ -65,29 +67,30 @@ export function Recap({ trip }: { trip: Trip }) {
         {memories.who && <p>With {memories.who}</p>}
         {rating !== null && <div className="row"><Stars rating={rating} size={34} /><b className="num">{rating} of 5</b></div>}
       </div>
-    </div>
+    </div>}
     <main className="page recap">
-      <section className="card recap-facts num" aria-label="In short">
+      {onMap && photos.length === 0 && <div className="picture cover-picture"><img src={coverUrl(trip.cover)} alt="" /></div>}
+      <Side card className="recap-facts num" label="In short">
         <div><b>{days}</b>{days === 1 ? 'day' : 'days'}</div>
         <div><b>{places.length}</b>{places.length === 1 ? 'place' : 'places'}</div>
         {far > 0 && <div><b>{far.toLocaleString('en-GB')}</b>{miles ? 'miles' : 'km'}{byCar ? ' by car' : ' between places'}</div>}
         {costs.perPerson > 0 && <div><b>{money(costs.perPerson, ex.currency)}</b>{perPerson}</div>}
-      </section>
+      </Side>
       {empty && <section className="card row"><h2>How was it?</h2><button className="main-button push" onClick={() => go({ at: 'trip', id: trip.id, tab: 'memories' })}>Add stars, photos and a few words</button></section>}
 
       <div className={'recap-top' + (dots.length && costs.rows.length ? '' : ' one')}>
-        {dots.length > 0 && (
+        {dots.length > 0 && !onMap && (
           <MapView label="Route of the trip" corners={cornersOf(dots)} padding={{ top: 56, bottom: 56, left: 90, right: 90 }} unit={data.settings.distance}>
             <Route route={stops} passing={found.passing} ways={found.ways.map((w) => ({ ...w, gap: false }))} />
           </MapView>
         )}
         {costs.rows.length > 0 && (
-          <section className="card recap-costs num" aria-label="What it cost">
+          <Side card className="recap-costs num" label="What it cost">
             <div><h2>What it cost</h2><span className="soft">{trip.people > 1 && 'Per person, '}{money(Math.round(costs.perPerson / days), ex.currency)} a day</span></div>
             <dl>{costs.rows.map((r) => <div key={r.category}><dt>{r.category}</dt><dd>{money(r.perPerson, ex.currency)}</dd><i style={{ width: `${(r.perPerson / most) * 100}%` }} /></div>)}</dl>
             <div className="row whole"><b>{trip.people > 1 ? 'Total per person' : 'Total'}</b><b className="push">{money(costs.perPerson, ex.currency)}</b></div>
             {costs.unknown > 0 && <span className="soft">{costs.unknown === 1 ? '1 price' : `${costs.unknown} prices`} left out, no exchange rate yet</span>}
-          </section>
+          </Side>
         )}
       </div>
 

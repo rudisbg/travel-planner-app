@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { categoryLine, categoryOf } from '../../../shared/categories'
-import { dayRange, longDay, shortDay } from '../../../shared/dates'
+import { dayRange, longDay, shortDay, today } from '../../../shared/dates'
 import { entriesOn, nightBlocks, outsideTrip, stayName, type Entry } from '../../../shared/plan'
 import { money } from '../../../shared/money'
 import { parseQuickAdd } from '../../../shared/quickadd'
-import { wayOf } from '../../../shared/transport'
+import { partTitle, wayOf } from '../../../shared/transport'
 import { KIND_LABEL, TRAVEL_KINDS, type Item, type Trip } from '../../../shared/types'
 import { minutesUnderway, spell, sureZones, zonesOf } from '../../../shared/where'
 import { useApp, useExchange, useTime } from '../app-context'
@@ -13,6 +13,9 @@ import { costLines } from '../parts/cost-text'
 import { iconOfWay } from '../parts/Icon'
 import { TripDays, useTripLine } from '../parts/TripLine'
 import { useArrange } from '../parts/use-arrange'
+import { aroundTrip } from '../map/use-route'
+import { WeekSheet } from '../maplook/WeekSheet'
+import { useOnMap } from '../parts/Side'
 
 type Show = 'all' | 'booked' | 'planned'
 
@@ -37,7 +40,8 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   }
 
   // Whatever takes you further is on the line under the days, and everything else is in its day.
-  const onDay = (day: string): Entry[] => entriesOn(shown, day).filter(({ item }) => item.kind !== 'car' && !TRAVEL_KINDS.includes(item.kind))
+  const onMap = useOnMap()
+  const onDay = (day: string): Entry[] => entriesOn(shown, day).filter(({ item }) => onMap || (item.kind !== 'car' && !TRAVEL_KINDS.includes(item.kind)))
   const arrange = useArrange(trip, items, onDay)
   const when = ({ item, part, time: at }: Entry): string => (!at ? 'Any time' : part === 'start' && item.endTime && (!item.endDate || item.endDate === item.startDate) ? `${time(at)} – ${time(item.endTime)}` : time(at))
   const dated = shown.filter((i) => i.startDate && (i.endDate ?? i.startDate) >= trip.startDate && i.startDate <= trip.endDate)
@@ -57,6 +61,27 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
     },
     car: (id) => { const i = itemOf(id); return { look: i.booked ? 'booked' : 'planned', name: i.title, title: about(i), pressed: id === picked, open: () => pick(id) } }
   })
+
+  if (onMap) {
+    const dates = (i: Item): string => (i.startDate ? `${i.title}, ${shortDay(i.startDate)}, outside the trip` : i.title)
+    return <>
+      <WeekSheet trip={trip} showDay={current?.startDate ?? null} onDay={onDay} picked={picked} pick={pick} when={when} arrange={arrange}
+        gaps={show === 'all' ? aroundTrip(data, trip).parts.filter((p) => p.state === 'gap' && trip.endDate >= today()).map((p) => ({ key: p.key, day: p.day, title: partTitle(p), open: () => go({ at: 'trip', id: trip.id, tab: 'transport', part: p.key }) })) : []}
+        nights={nights.map((b) => ({ key: b.from, from: b.from, to: b.to, name: b.stay ? b.stay.title : 'No stay booked yet', booked: Boolean(b.stay), pressed: b.stay?.id === picked && b.stay !== null, open: () => (b.stay ? pick(b.stay.id) : go({ at: 'trip', id: trip.id, tab: 'stays' })) }))}>
+        <QuickAdd trip={trip} onAdded={(id) => { setPicked(id); setShow('all') }} />
+        <Choices label="Show" options={[['all', 'All'], ['booked', 'Booked'], ['planned', 'Planned']]} value={show} onPick={setShow} />
+        <button className="plain-button" onClick={() => editItem(trip, null)}>Add with details</button>
+        <button className="plain-button" aria-expanded={exporting} onClick={() => setExporting(!exporting)}>Export to Google Calendar</button>
+        {loose.length > 0 && <div className="row loose"><b>Without a day</b>{loose.map((i) => <button key={i.id} className="block any" aria-pressed={i.id === picked} {...arrange.loose(i)} onClick={() => pick(i.id)}>{dates(i)}</button>)}</div>}
+      </WeekSheet>
+      {exporting ? <div className="beside"><ExportCard trip={trip} /></div> : current && (
+        <section className="card beside" ref={details} aria-label="Details">
+          <button className="icon-button close" aria-label="Close" onClick={() => setPicked(undefined)}>✕</button>
+          <Details trip={trip} item={current} />
+        </section>
+      )}
+    </>
+  }
 
   return (
     <div className="stack">

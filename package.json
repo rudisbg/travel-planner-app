@@ -1,7 +1,7 @@
 {
   "name": "travel-planner",
   "productName": "Travel planner",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A Windows app for planning trips: bookings, calendar, stays and costs in one place.",
   "author": "rudisbg",
   "private": true,
@@ -21,6 +21,7 @@
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {
+    "@fontsource/figtree": "^6.0.0",
     "@fontsource/national-park": "^6.0.0",
     "@mapbox/vector-tile": "^3.0.0",
     "@photostructure/tz-lookup": "^11.8.0",

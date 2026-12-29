@@ -13,7 +13,7 @@ import { stretches } from '../shared/places'
 import { metersBetween, sameName, type Point } from '../shared/spots'
 import { ACTIVITY_KINDS } from '../shared/categories'
 import { sameTown, simple } from '../shared/names'
-import { PATH_MODES, TRAVEL_KINDS, type ItemFields, type MovedPlace, type Result } from '../shared/types'
+import { COLOURS, LOOKS, PATH_MODES, TRAVEL_KINDS, type ItemFields, type MovedPlace, type Result } from '../shared/types'
 import { planPins } from '../shared/where'
 import { isWebLink } from '../shared/validate'
 import { AiFolder } from './aifolder'
@@ -219,10 +219,12 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   },
 
   changeSettings: (changes) => {
-    const { time24, dateFormat, distance, temperature, currency, textSize, strongContrast, aiShareReferences } = changes
+    const { look, colour, time24, dateFormat, distance, temperature, currency, textSize, strongContrast, aiShareReferences } = changes
     if (currency !== undefined && !CURRENCIES.includes(currency)) throw new UserError('The app does not know that currency.')
     if (dateFormat !== undefined && !DATE_FORMATS.includes(dateFormat)) throw new UserError('The app does not know that way to write a date.')
-    const chosen = { time24, dateFormat, distance, temperature, currency, textSize, strongContrast, aiShareReferences }
+    if (look !== undefined && !LOOKS.includes(look)) throw new UserError('The app does not know that look.')
+    if (colour !== undefined && !COLOURS.includes(colour)) throw new UserError('The app does not know that colour.')
+    const chosen = { look, colour, time24, dateFormat, distance, temperature, currency, textSize, strongContrast, aiShareReferences }
     store.changeSettings(Object.fromEntries(Object.entries(chosen).filter(([, v]) => v !== undefined)))
     writeDatesAs(store.settings().dateFormat)
     win?.webContents.setZoomFactor(store.settings().textSize / 100)
@@ -432,7 +434,9 @@ function openWindow(): void {
     if (isWebLink(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
-  void win.loadURL(process.env.ELECTRON_RENDERER_URL && !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : SCREENS_URL)
+  // The page knows its look before it has asked for anything, so a dark one doesn't start with a light flash.
+  const { look, colour } = store.settings()
+  void win.loadURL(`${process.env.ELECTRON_RENDERER_URL && !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : SCREENS_URL}?look=${look}&colour=${colour}`)
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()

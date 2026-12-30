@@ -5,7 +5,7 @@ import { averageRating, NO_MEMORIES, photosOf, visited } from '../../src/shared/
 import { EUROS } from '../../src/shared/money'
 import { stretches } from '../../src/shared/places'
 import {
-  NO_TRANSPORT, SINGLES, TAP, blankOffer, blankRental, paysOff, daysIn, extrasOf, legItem, offerTotal, otherTravel, partsOf, putOn, rentalItem, rentalSpan, ticketsCost, transportCost,
+  NO_TRANSPORT, SINGLES, arrivalDay, TAP, blankOffer, blankRental, paysOff, daysIn, extrasOf, legItem, offerTotal, otherTravel, partsOf, putOn, rentalItem, rentalSpan, ticketsCost, transportCost,
   type CityTickets, type Leg, type Transport
 } from '../../src/shared/transport'
 import { item, trip as plain } from './shared.test'
@@ -111,6 +111,16 @@ describe('tickets in a city', () => {
   })
 })
 
+describe('the day it arrives', () => {
+  const night = { startDate: '2027-06-12', startTime: '22:00', endDate: null, endTime: null }
+  it('is the next one past midnight, and goes back when it is not', () => {
+    expect(arrivalDay(night, { endTime: '06:30' })).toBe('2027-06-13')
+    expect(arrivalDay({ ...night, endDate: '2027-06-13', endTime: '06:30' }, { startTime: '05:00' })).toBeNull()
+    expect(arrivalDay(night, { endTime: '23:30' })).toBeNull()
+    expect(arrivalDay({ ...night, endDate: '2027-06-14' }, { endTime: '23:30' })).toBe('2027-06-14')
+  })
+})
+
 describe('one line with times and a price', () => {
   it.each([
     ['bus 10:05 to 11:20 €7', { startTime: '10:05', endTime: '11:20', price: 7, currency: 'EUR' }],
@@ -121,7 +131,15 @@ describe('one line with times and a price', () => {
     ['bus 10:05 to 11:20 32,50', { startTime: '10:05', endTime: '11:20', price: 32.5 }],
     ['train 9:40 45.90', { startTime: '09:40', price: 45.9 }],
     ['bus 10:05 to 11:20 €7 Blue Lines', { startTime: '10:05', endTime: '11:20', price: 7, currency: 'EUR', company: 'Blue Lines' }],
-    ['train IC 501 9:40 from 12.30 to 14.10', { startTime: '12:30', endTime: '14:10', company: 'IC 501' }]
+    ['train IC 501 9:40 from 12.30 to 14.10', { startTime: '12:30', endTime: '14:10', company: 'IC 501' }],
+    ['flight 1005 to 1320 45 euro', { startTime: '10:05', endTime: '13:20', price: 45, currency: 'EUR' }],
+    ['flight 1005 1320', { startTime: '10:05', endTime: '13:20' }],
+    ['flight 1005', { startTime: '10:05' }],
+    ['bus 930-1120 €7', { startTime: '09:30', endTime: '11:20', price: 7, currency: 'EUR' }],
+    ['leaves 930 arrives 1120', { startTime: '09:30', endTime: '11:20' }],
+    ['flight 1005 euro', { price: 1005, currency: 'EUR' }],
+    ['train 120', {}],
+    ['flight BT 1005 at 1320', { startTime: '13:20', company: 'BT 1005' }]
   ])('%s', (line, read) => expect(readQuick(line)).toEqual(read))
 })
 
@@ -130,7 +148,7 @@ describe('a trip that is over', () => {
   const over = { ...trip, destinations: 'Ljubljana, Bled, Kranjska Gora, Piran' }
   const memories = {
     ...NO_MEMORIES, places: [
-      { name: 'bled', rating: 5, story: '', photos: ['file:a.jpg', 'file:b.jpg'], main: 'file:b.jpg' }, { name: 'Piran', rating: 4, story: '', photos: [], main: null }
+      { name: 'bled', rating: 5, story: '', photos: ['file:a.jpg', 'file:b.jpg'], main: 'file:b.jpg', frames: {} }, { name: 'Piran', rating: 4, story: '', photos: [], main: null, frames: {} }
     ]
   }
   const places = visited(over, stretches(over, [...items, day], undefined), [...items, day], memories)

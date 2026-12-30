@@ -177,8 +177,45 @@ describe('quick add', () => {
   })
 })
 
+describe('times without a colon', () => {
+  it.each([
+    ['flight home 1005 jun 14', { kind: 'flight', title: 'Flight home', startTime: '10:05' }],
+    ['flight jun 14 1005 to 1320 45 euro', { title: 'Flight', startTime: '10:05', endTime: '13:20', price: 45 }],
+    ['flight to Riga jun 14 1005 1320', { title: 'Flight to Riga', endPlace: 'Riga', startTime: '10:05', endTime: '13:20' }],
+    ['flight to LA 1005 jun 14', { endPlace: 'LA', startTime: '10:05' }],
+    ['museum 930 jun 14', { title: 'Museum', startTime: '09:30' }],
+    ['museum jun 14 930-1120', { startTime: '09:30', endTime: '11:20' }],
+    ['dinner 730 jun 14', { title: 'Dinner', startTime: '19:30' }],
+    ['dinner 0730 jun 14', { startTime: '07:30' }],
+    ['breakfast at 815 jun 14', { title: 'Breakfast', startTime: '08:15', place: '' }],
+    ['concert at Old Mill jun 14 2030', { title: 'Concert', place: 'Old Mill', startTime: '20:30' }],
+    ['night bus jun 14 2200 to 630', { startTime: '22:00', endTime: '06:30', endDate: '2027-06-15' }],
+    ['car rental jun 14 1000 to jun 19 1200', { startTime: '10:00', endDate: '2027-06-19', endTime: '12:00' }],
+    ['boat jun 14 10:00 to 1230', { startTime: '10:00', endTime: '12:30' }],
+    ['concert 14.06. 2000 1005 euro', { title: 'Concert', startTime: '20:00', price: 1005 }]
+  ])('%s', (sentence, want) => {
+    expect(read(sentence)).toMatchObject({ startDate: '2027-06-14', ...want, problem: '' })
+  })
+  it.each([
+    ['museum jun 14 1005 euro', { title: 'Museum', price: 1005 }],
+    ['museum jun 14 2027', { title: 'Museum' }],
+    ['museum 14.06.2027', { title: 'Museum' }],
+    ['museum 2027-06-14', { title: 'Museum' }],
+    ['expo 2027 jun 14', { title: 'Expo 2027' }],
+    ['flight BT 1005 jun 14', { title: 'Flight BT 1005' }],
+    ['flight BT1005 jun 14', { title: 'Flight BT1005' }],
+    ['tram 930 jun 14', { title: 'Tram 930' }],
+    ['climb 1500 m jun 14', { title: 'Climb 1500 m' }],
+    ['climb 1000 steps jun 14', { title: 'Climb 1000 steps' }],
+    ['top 100 bar jun 14', { title: 'Top 100 bar' }],
+    ['route 1005 jun 14', { title: 'Route 1005' }]
+  ])('leaves other numbers alone: %s', (sentence, want) => {
+    expect(read(sentence)).toMatchObject({ startDate: '2027-06-14', startTime: null, endTime: null, ...want, problem: '' })
+  })
+})
+
 describe('amounts', () => {
-  it.each([['12.50', 12.5], ['12,50', 12.5], ['12,5', 12.5], ['1200', 1200], ['1,200', 1200], ['1.200', 1200], ['1.200,50', 1200.5], ['1,200.50', 1200.5], ['1 200,50 €', 1200.5], ['0,125', 0.125], ['', null], ['abc', NaN]])('%s', (typed, n) => {
+  it.each([['12.50', 12.5], ['12,50', 12.5], ['12,5', 12.5], ['1200', 1200], ['1,200', 1200], ['1.200', 1200], ['1.200,50', 1200.5], ['1,200.50', 1200.5], ['1 200,50 €', 1200.5], ['45 euro', 45], ['45,50 euros', 45.5], ['EUR 45', 45], ['neuro 4', NaN], ['0,125', 0.125], ['', null], ['abc', NaN]])('%s', (typed, n) => {
     expect(toNumber(typed)).toEqual(n)
   })
 })

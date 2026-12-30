@@ -3,7 +3,7 @@ import { isDay, isTime, isZone } from './dates'
 import { CURRENCIES } from './money'
 import { SPOT_TYPES, SPOT_TYPE_NAMES, kindsOf, type SpotFields } from './spots'
 import { CAR_SIZES, INSURANCES, WAYS, type CityTickets, type Leg, type Offer, type Pass, type Rental, type Transport } from './transport'
-import { BASES, KINDS, LODGINGS, PAYMENTS, PINS, SHARED_KINDS, TRAVEL_KINDS, type ItemFields, type Kind, type Memories, type PlaceMemory, type StopFields, type TripFields } from './types'
+import { BASES, KINDS, LODGINGS, PAYMENTS, PINS, SHARED_KINDS, TRAVEL_KINDS, type Frame, type ItemFields, type Kind, type Memories, type PlaceMemory, type StopFields, type TripFields } from './types'
 
 // One set of checks for everything that gets saved, whoever sends it: the
 // forms, the one-sentence add or a file from an AI chat.
@@ -172,11 +172,13 @@ const TICKET_CHECKS: Checks<CityTickets> = {
 const TRANSPORT_CHECKS: Checks<Transport> = { legs: listOf(LEG_CHECKS), rentals: listOf(RENTAL_CHECKS), tickets: listOf(TICKET_CHECKS) }
 
 const photo: Check = (v) => (typeof v === 'string' && /^(preset:[a-z]+|file:[0-9a-f-]{36}\.jpg)$/.test(v) ? null : 'must be a photo of the app')
+const FRAME_CHECKS: Checks<Exclude<Frame, 'whole'>> = { x: between(0, 100), y: between(0, 100), zoom: between(1, 5) }
 const MEMORY_CHECKS: Checks<Memories> = {
   who: text(500), best: text(20_000), next: text(20_000), folder: orNull(text(1000)),
   places: listOf<PlaceMemory>({
-    name: text(500), rating: whole(0, 5), story: text(20_000), main: orNull(photo),
-    photos: (v) => (Array.isArray(v) && v.length <= 200 && v.every((p) => photo(p) === null) ? null : 'must be a list of at most 200 photos')
+    name: text(500), rating: (v) => (typeof v === 'number' && v >= 0 && v <= 5 && Number.isInteger(v * 2) ? null : 'must be 0 to 5 in steps of a half'), story: text(20_000), main: orNull(photo),
+    photos: (v) => (Array.isArray(v) && v.length <= 200 && v.every((p) => photo(p) === null) ? null : 'must be a list of at most 200 photos'),
+    frames: (v) => (isRecord(v) && Object.entries(v).every(([p, f]) => photo(p) === null && (f === 'whole' || (isRecord(f) && !complete(FRAME_CHECKS, f).length))) ? null : 'must hold a frame for each photo')
   })
 }
 export const transportProblems = (t: Transport): string[] => complete(TRANSPORT_CHECKS, t as unknown as Record<string, unknown>)

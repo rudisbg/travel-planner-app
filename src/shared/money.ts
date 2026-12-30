@@ -63,9 +63,9 @@ const names = new Intl.DisplayNames('en', { type: 'currency' })
 /** "Japanese Yen (JPY)" */
 export const currencyName = (code: string): string => `${names.of(code)} (${code})`
 
-/** Turns what was typed into a number. A comma and a point both work, for decimals and for thousands. Null when empty, NaN when it is not a number. */
+/** Turns what was typed into a number. A comma and a point both work, for decimals and for thousands, and so does "45 euro". Null when empty, NaN when it is not a number. */
 export function toNumber(typed: string): number | null {
-  const s = typed.replace(/[€$£¥\s'’]/g, '')
+  const s = typed.replace(/[€$£¥\s'’]|(?<!\p{L})(?:euros?|eur)(?!\p{L})/giu, '')
   if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) return Number(s.replaceAll(',', ''))
   if (/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(s)) return Number(s.replaceAll('.', '').replace(',', '.'))
   return s === '' ? null : Number(s.replace(',', '.'))

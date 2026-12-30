@@ -4,6 +4,7 @@ import { lineOf, type Bed, type Ride, type Wheels } from '../../../shared/line'
 import { calendarRows, inWeeks } from '../../../shared/plan'
 import type { Trip } from '../../../shared/types'
 import { Icon, type IconName } from './Icon'
+import { useOnMap } from './Side'
 
 /** The days of a trip, the same in every tab: weekdays on top of a longer trip, and the date in each day. */
 export function TripDays({ trip, label, least, className = '', footer, children }: {
@@ -12,7 +13,7 @@ export function TripDays({ trip, label, least, className = '', footer, children 
   least: number
   className?: string; footer?: ReactNode; children: (days: string[], row: number) => ReactNode
 }) {
-  const rows = calendarRows(trip)
+  const rows = calendarRows(trip, useOnMap())
   const weeks = inWeeks(trip)
   const inside = (day: string): boolean => day >= trip.startDate && day <= trip.endDate
   const about = (day: string): string => (weeks ? (dateNumber(day) === 1 || day === trip.startDate ? monthName(day) : '') : weekday(day) + (dateNumber(day) === 1 ? `, ${monthName(day)}` : ''))
@@ -51,7 +52,7 @@ export function useTripLine({ trip, width: start, rides, beds, cars, ride, bed, 
     if (box.current) see.observe(box.current)
     return () => see.disconnect()
   }, [])
-  const rows = calendarRows(trip)
+  const rows = calendarRows(trip, useOnMap())
   const across = rows[0]!.length
   const weeks = lineOf(trip, rows, { across, width }, rides, beds, cars)
   const share = (n: number): string => `${(n / across) * 100}%`

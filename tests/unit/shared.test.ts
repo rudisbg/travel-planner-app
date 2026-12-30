@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { personCost, stayCost, summarise } from '../../src/shared/costs'
 import { fullDay, isDay, listDays, longDay, rangeLabel, readDay, writeDatesAs, zonedInstant } from '../../src/shared/dates'
 import { convert, inCurrency, money, type Exchange } from '../../src/shared/money'
-import { calendarRows, entriesOn, nightBlocks, placings, todos } from '../../src/shared/plan'
+import { calendarPages, calendarRows, endsAtNight, entriesOn, nightBlocks, placings, todos } from '../../src/shared/plan'
 import { coverage, moveStop, nextStop, openStops, planCost, searchLinks, withAirBaltic } from '../../src/shared/stays'
 import type { Item, Plan, Stop, Trip } from '../../src/shared/types'
 
@@ -15,7 +15,7 @@ let n = 0
 export const item = (over: Partial<Item>): Item => ({
   id: 'i' + ++n, tripId: 't1', kind: 'activity', title: 'Thing', booked: false, startDate: null, startTime: null,
   endDate: null, endTime: null, startZone: null, endZone: null, place: '', endPlace: '', info: '', reference: '',
-  link: '', price: null, currency: 'EUR', basis: over.kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: '', category: '', subcategory: '', lat: null, lon: null, endLat: null, endLon: null, pin: '', stopId: null, behind: null, tickets: [], source: 'you', batchId: null,
+  link: '', price: null, currency: 'EUR', basis: over.kind === 'stay' ? 'total' : 'person', people: null, deposit: null, rating: '', payment: '', category: '', subcategory: '', lat: null, lon: null, endLat: null, endLon: null, pin: '', stopId: null, behind: null, near: null, tickets: [], source: 'you', batchId: null,
   createdAt: '2027-01-01T00:00:00.000Z', updatedAt: '2027-01-01T00:00:00.000Z', ...over
 })
 
@@ -181,6 +181,20 @@ describe('trip plan', () => {
       expect(order(items)).toEqual(['Shops'])
       expect(order(items, '2027-06-16')).toEqual(['Museum', 'Fair'])
     })
+    it('stands at the hour it was dragged to, also between things with a time', () => {
+      const [museum, dinner, shops, walk] = [on('Museum', '10:00'), on('Dinner', null), on('Shops', null), on('Walk', null)]
+      const all = [museum, dinner, shops, walk]
+      const at = (items: Item[], what: Item, near: string, d = day): Item[] => items.map((i) => ({ ...i, ...placings(items, what, d, null, near).find((c) => c.id === i.id) }))
+      let items = at(all, shops, '09:15')
+      expect(order(items)).toEqual(['Shops', 'Museum', 'Dinner', 'Walk'])
+      expect(entriesOn(items, day)[0]).toMatchObject({ time: null, item: { startTime: null, near: '09:15' } })
+      items = at(items, dinner, '08:00')
+      expect(order(items)[0]).toBe('Dinner')
+      items = at(items, items[2]!, '12:00', '2027-06-15')
+      expect(items[2]).toMatchObject({ startDate: '2027-06-15', near: '12:00' })
+      // Dropping it behind something in the other look takes the hour away.
+      expect(drop(items, items[1]!, museum)[1]).toMatchObject({ behind: museum.id, near: null })
+    })
     it('never loses anything when two stand behind each other', () => {
       const [a, b] = [on('A', null), on('B', null)]
       expect(order([{ ...a, behind: b.id }, { ...b, behind: a.id }]).sort()).toEqual(['A', 'B'])
@@ -193,6 +207,19 @@ describe('trip plan', () => {
     // Tuesday 1 June to Monday 14 June
     const long = { startDate: '2027-06-01', endDate: '2027-06-14' }
     expect(calendarRows(long).map((r) => [r[0], r.length, r.at(-1)])).toEqual([['2027-05-31', 7, '2027-06-06'], ['2027-06-07', 7, '2027-06-13'], ['2027-06-14', 7, '2027-06-20']])
+  })
+  it('starts the weeks of the Map look on the first day, and ends the pages by the hour with the last', () => {
+    // Friday 4 June to Sunday 13 June
+    const long = { startDate: '2027-06-04', endDate: '2027-06-13' }
+    expect(calendarRows(long, true).map((r) => [r[0], r.at(-1)])).toEqual([['2027-06-04', '2027-06-10'], ['2027-06-11', '2027-06-17']])
+    expect(calendarPages(long).map((r) => [r[0], r.at(-1)])).toEqual([['2027-06-04', '2027-06-10'], ['2027-06-07', '2027-06-13']])
+    expect(calendarPages(trip)).toEqual(calendarRows(trip))
+  })
+  it('counts the end of a late evening to that evening', () => {
+    const party = { startDate: '2027-06-12', startTime: '22:00', endDate: '2027-06-13', endTime: '01:30' }
+    expect(endsAtNight(party)).toBe(true)
+    expect(endsAtNight({ ...party, endTime: '06:30' })).toBe(false)
+    expect(endsAtNight({ ...party, endDate: '2027-06-14' })).toBe(false)
   })
 })
 

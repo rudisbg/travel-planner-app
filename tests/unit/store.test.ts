@@ -430,7 +430,7 @@ describe('transport and memories', () => {
     store.close()
     const file = join(root, 'data', 'trips.db')
     const old = new DatabaseSync(file)
-    old.exec('DROP TABLE transport; DROP TABLE memories; DROP TABLE paths; ALTER TABLE places DROP COLUMN source; ' + ['category', 'subcategory', 'lat', 'lon', 'endLat', 'endLon', 'pin', 'behind'].map((c) => `ALTER TABLE items DROP COLUMN ${c};`).join('') + ' PRAGMA user_version = 3')
+    old.exec('DROP TABLE transport; DROP TABLE memories; DROP TABLE paths; ALTER TABLE places DROP COLUMN source; ' + ['category', 'subcategory', 'lat', 'lon', 'endLat', 'endLon', 'pin', 'behind', 'near'].map((c) => `ALTER TABLE items DROP COLUMN ${c};`).join('') + ' PRAGMA user_version = 3')
     old.close()
     store = new Store(join(root, 'data'))
     expect(store.oldPlaces(trip.id)).toMatchObject([{ name: 'Bled' }])
@@ -440,12 +440,31 @@ describe('transport and memories', () => {
   })
 })
 
+it('gives memories of an older version room for frames', () => {
+  const trip = store.addTrip(TRIP)
+  const { frames: _, ...old } = { ...blankMemory('Bled'), rating: 4, photos: ['preset:hills'] }
+  store.close()
+  const file = new DatabaseSync(join(root, 'data', 'trips.db'))
+  file.prepare('INSERT INTO memories (tripId, data) VALUES (?, ?)').run(trip.id, JSON.stringify({ ...NO_MEMORIES, places: [old] }))
+  file.exec('ALTER TABLE items DROP COLUMN near; PRAGMA user_version = 6')
+  file.close()
+  store = new Store(join(root, 'data'))
+  const saved = store.snapshot().memories[trip.id]!
+  expect(saved.places).toEqual([{ ...old, frames: {} }])
+  const framed = (rating: number, frame: unknown) => () => store.saveMemories(trip.id, { ...saved, places: [{ ...saved.places[0]!, rating, frames: { 'preset:hills': frame as 'whole' } }] })
+  framed(3.5, { x: 20, y: 50, zoom: 1.5 })()
+  framed(0.5, 'whole')()
+  expect(store.snapshot().memories[trip.id]!.places[0]).toMatchObject({ rating: 0.5, frames: { 'preset:hills': 'whole' } })
+  expect(framed(3.2, 'whole')).toThrow(/half/)
+  expect(framed(3, { x: 20, y: 500, zoom: 1 })).toThrow(/frame/)
+})
+
 describe('the order in a day', () => {
   it('remembers where something was dragged, and forgets it on another day', () => {
     const trip = store.addTrip(TRIP)
     const add = (title: string, startTime: string | null) => store.addItem(trip.id, { title, startDate: TRIP.startDate, startTime })
     const [museum, shops, walk] = [add('Museum', '10:00'), add('Shops', null), add('Walk', null)]
-    const place = (item: { id: string }, behind: string | null) => ({ id: item.id, startDate: TRIP.startDate, endDate: null, behind })
+    const place = (item: { id: string }, behind: string | null, near: string | null = null) => ({ id: item.id, startDate: TRIP.startDate, endDate: null, behind, near })
     store.placeItems([place(shops, museum.id), place(walk, shops.id)])
     const now = (id: string) => store.items().find((i) => i.id === id)!
     expect([now(shops.id).behind, now(walk.id).behind]).toEqual([museum.id, shops.id])
@@ -460,6 +479,13 @@ describe('the order in a day', () => {
     store.changeItem(walk.id, { startDate: TRIP.endDate })
     expect(now(walk.id).behind).toBeNull()
     expect(() => store.placeItems([place(museum, null)])).toThrow(/without a time/)
+    // An hour stays on another day, until it gets a real time.
+    store.placeItems([place(shops, null, '16:30')])
+    store.changeItem(shops.id, { startDate: TRIP.endDate })
+    expect(now(shops.id)).toMatchObject({ near: '16:30', startTime: null })
+    store.changeItem(shops.id, { startTime: '12:00' })
+    expect(now(shops.id).near).toBeNull()
+    expect(() => store.placeItems([place(walk, null, '25:00')])).toThrow(/hour of the day/)
   })
 })
 

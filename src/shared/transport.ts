@@ -228,6 +228,15 @@ export function timingOf(part: Part): Timing {
   return { startDate: first?.startDate ?? part.day, startTime: first?.startTime ?? null, endDate: end?.endDate ?? end?.startDate ?? part.day, endTime: end?.endTime ?? null }
 }
 
+/** The day something arrives after its times changed: the next one when it goes past midnight, and back again when it no longer does. */
+export function arrivalDay(item: Pick<Item, 'startDate' | 'startTime' | 'endDate' | 'endTime'>, times: Partial<Pick<Item, 'startTime' | 'endTime'>>): string | null {
+  const over = (t: Pick<Item, 'startTime' | 'endTime'>): boolean => Boolean(t.startTime && t.endTime && t.endTime < t.startTime)
+  const { startDate, endDate } = item, now = over({ ...item, ...times })
+  if (!startDate) return endDate
+  if (now && (endDate === null || endDate === startDate)) return addDays(startDate, 1)
+  return !now && over(item) && endDate === addDays(startDate, 1) ? null : endDate
+}
+
 export interface RentalSpan { from: string; to: string; days: number; parts: Part[] }
 /** The days a car is rented for: from the first part it covers to the last. Null when it covers nothing. */
 export function rentalSpan(rental: Rental, parts: Part[]): RentalSpan | null {

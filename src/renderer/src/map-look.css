@@ -52,7 +52,7 @@
 .floating .note:not([data-small='true']) > .note-name, .floating .note[data-small='true'] > .card { display: none; }
 .floating .note-name { min-height: 32px; padding: 3px 12px; border: 0; border-radius: var(--button-round); background: var(--card); color: var(--text); box-shadow: var(--soft-shadow); font-weight: 700; text-align: left; line-height: 1.25; }
 .floating .note-name:hover { background: var(--plain); }
-.trip-name.past .note-name { color: var(--text-soft); }
+.map-look .past-trip b { z-index: 1; color: var(--text-soft); }
 .map-look .place { padding: 0; gap: 8px; }
 .map-look .place h2 { font-size: 20px; }
 .map-look .place .dates { font-size: 14px; font-weight: 500; }
@@ -70,6 +70,9 @@
 .map-look .stop-dot.change.above b { top: -26px; }
 .map-look .map-canvas .maplibregl-ctrl-bottom-right { bottom: 0; }
 .map-look .zoom { z-index: 1; right: 20px; }
+
+/* the credits, folded to their button */
+.map-look .maplibregl-ctrl-attrib:not(.maplibregl-compact-show) { background: none; }
 
 /* overview */
 .open-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
@@ -124,10 +127,11 @@
 /* What you picked lies on the map above the calendar. The calendar gives way when that needs more room. */
 .map-look.on-calendar > .page { left: 20px; right: 20px; bottom: 20px; top: 78px; padding: 0; overflow: visible; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; pointer-events: none; }
 .map-look.on-calendar > .page > * { pointer-events: auto; }
-.on-calendar .column { max-height: calc(38% - 52px); }
-.on-calendar .backdrop .maplibregl-ctrl-bottom-right { bottom: calc(62% + 26px); right: 10px; }
-.on-calendar .backdrop .zoom { top: calc(19% + 20px); }
-.sheet { flex: 0 1000 max(400px, 62vh); min-height: min(320px, 100%); padding: 14px 18px 12px; display: flex; flex-direction: column; gap: 10px; }
+.on-calendar .column { max-height: calc(100% - max(340px, var(--covered, 62vh)) - 32px); }
+.on-calendar .backdrop .maplibregl-ctrl-bottom-right { bottom: calc(var(--covered, 62vh) + 6px); right: 70px; }
+.on-calendar .backdrop .zoom { top: calc((100% - var(--covered, 62vh) + 78px) / 2); }
+/* It takes the room that its hours need, and no less than most of the window. */
+.sheet { flex: 0 1000 auto; min-height: min(320px, 100%); max-height: calc(100vh - max(var(--roof) + 12px, 250px) - 20px); padding: 14px 18px 12px; display: flex; flex-direction: column; gap: 10px; }
 .sheet-head { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
 .sheet-head > .quick { flex: 1 1 380px; padding: 0; background: none; box-shadow: none; outline: 0 !important; }
 .sheet-head .quick label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -151,7 +155,7 @@
 .map-look .block:is(.low, .gap) b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loose .block { min-height: 32px; }
 .loose .block { font-weight: 600; }
-.sheet-week { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-x: auto; }
+.sheet-week { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-x: auto; }
 .sheet-week > * { min-width: calc(48px + var(--n) * 92px); }
 .sheet-days { flex: none; position: relative; padding-left: 48px; padding-right: var(--bar); }
 .sheet-days .cells > div { padding: 2px 8px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -161,15 +165,14 @@
 .sheet-days .icon-button:first-child svg { rotate: 90deg; }
 .sheet-days .icon-button:last-child { left: 23px; }
 .sheet-days .icon-button:last-child svg { rotate: -90deg; }
-.sheet-hours { flex: 1 1 0; min-height: 0; overflow-y: auto; border-block: 1px solid var(--card-line); }
+.sheet-hours { flex: 1 1 auto; height: max(var(--need), 62vh - 220px); min-height: 0; overflow-y: auto; border-block: 1px solid var(--card-line); }
 .hours { position: relative; margin: 4px 0; }
 .hour-names span { position: absolute; left: 0; font-size: 12px; line-height: 1; color: var(--text-soft); }
 .hour-days { position: absolute; inset: 0 0 0 48px; background: repeating-linear-gradient(var(--card-line) 0 1px, transparent 1px var(--hour)); }
 .hour-days > div { position: relative; border-left: 1px solid var(--card-line); }
-.hour-days > .outside { background: color-mix(in srgb, var(--plain) 45%, transparent); }
 .hour-days .block { position: absolute; left: 4px; right: 4px; }
-.hour-days .block[data-lands]::before, .loose .block[data-lands]::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: var(--route); }
-.hour-days > [data-lands] { box-shadow: inset 0 -4px var(--route); }
+.lands-at { position: absolute; z-index: 2; left: 0; right: 0; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--route); pointer-events: none; }
+.loose .block[data-lands]::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: var(--route); }
 .sheet-nights { flex: none; position: relative; height: 38px; margin-left: 48px; margin-right: var(--bar); }
 .night { position: absolute; top: 8px; height: 30px; padding: 0 12px; border: 1.5px dashed var(--missing-icon); border-radius: 15px; background: var(--card); color: var(--missing-link); display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; }
 .night svg { flex: none; }
@@ -178,6 +181,11 @@
 .night[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--route); }
 .map-look .beside { flex: 0 1 auto; order: -1; position: relative; margin: 0 0 auto auto; width: min(780px, 100% - 292px); min-height: 0; display: flex; flex-direction: column; box-shadow: 0 6px 26px rgb(var(--shadow) / .34); border-radius: var(--round); }
 .map-look .beside.card { padding: 13px 18px 14px; }
+/* The boxes of the transport tab can be closed, so that the map shows more. */
+.on-transport .around-right { position: relative; }
+.on-transport .around-right > .close { position: absolute; z-index: 1; right: 8px; top: 8px; pointer-events: auto; }
+.on-transport .around-right > .close + .card > :is(.row, h2):first-of-type { padding-right: 34px; }
+.column .other-line { padding-left: 54px; }
 .beside .close { position: absolute; z-index: 1; right: 20px; top: 6px; }
 .beside .details h2 { font-size: 22px; padding-right: 34px; }
 .map-look .beside > :is(.card, .details) { min-height: 0; overflow-y: auto; }

@@ -122,11 +122,13 @@ export interface Item extends ItemFields, Stamped {
    * when it is empty. Null when nobody did.
    */
   behind: string | null
+  /** The hour somebody dragged it to, for something without a time. It only says where it stands, and it is never shown as a time. */
+  near: string | null
   tickets: Ticket[]
 }
 
 /** A new spot in the calendar for something without a time. */
-export type Placing = Pick<Item, 'id' | 'startDate' | 'endDate' | 'behind'>
+export type Placing = Pick<Item, 'id' | 'startDate' | 'endDate' | 'behind' | 'near'>
 
 /** Fields of a stop that can be edited. The end day is the day you leave. */
 export interface StopFields {
@@ -221,15 +223,20 @@ export interface Path {
 /** A photo of the app ("preset:<name>") or one of the person's own ("file:<name>"). */
 export type Photo = string
 
+/** What shows of a photo: the point that stays in view, in percent, and how far it is zoomed in. "whole" cuts nothing off. */
+export type Frame = { x: number; y: number; zoom: number } | 'whole'
+
 /** What somebody wants to remember of one place. */
 export interface PlaceMemory {
   name: string
-  /** One to five stars. 0 is not rated. */
+  /** Half a star to five stars. 0 is not rated. */
   rating: number
   story: string
   photos: Photo[]
   /** The photo that is shown first and largest. */
   main: Photo | null
+  /** Only for the photos that somebody framed. The photos themselves stay as they are. */
+  frames: Record<Photo, Frame>
 }
 
 /** What is written down after a trip. */

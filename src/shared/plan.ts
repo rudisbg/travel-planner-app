@@ -1,6 +1,10 @@
 import { addDays, dayRange, daysBetween, listDays, shortDay, weekdayIndex } from './dates'
 import { TRAVEL_KINDS, type Item, type Placing, type Trip } from './types'
 
+/** Whether it goes on past midnight and ends that same night. Such an end belongs to the evening it began. */
+export const endsAtNight = ({ startDate, startTime, endDate, endTime }: Pick<Item, 'startDate' | 'startTime' | 'endDate' | 'endTime'>): boolean =>
+  Boolean(startDate && endDate && startTime && endTime && endDate === addDays(startDate, 1) && endTime <= '05:00' && startTime >= '12:00')
+
 /** One line on a day: the item itself, or its return or arrival on a later day. */
 export interface Entry {
   item: Item
@@ -11,11 +15,14 @@ export interface Entry {
 
 /** When people usually eat. This only decides where a meal without a time stands in its day, and it is never shown. */
 const MEALS: [RegExp, string][] = [[/\bbreakfast\b/i, '08:00'], [/\bbrunch\b/i, '11:00'], [/\blunch\b/i, '13:00'], [/\b(?:dinner|supper)\b/i, '19:00']]
-export const usualTime = ({ item, part }: Entry): string | null =>
+const usualTime = ({ item, part }: Entry): string | null =>
   (part === 'start' && !TRAVEL_KINDS.includes(item.kind) && MEALS.find(([word]) => word.test(item.title))?.[1]) || null
 
+/** Where something without a time stands in its day: at the hour somebody dragged it to, or else when people usually do it. */
+export const aboutTime = (e: Entry): string | null => (canMove(e) && e.item.near) || usualTime(e)
+
 const byTime = (a: Entry, b: Entry): number =>
-  (a.time ?? usualTime(a) ?? '99').localeCompare(b.time ?? usualTime(b) ?? '99') || Number(a.time !== null) - Number(b.time !== null) || a.item.createdAt.localeCompare(b.item.createdAt)
+  (a.time ?? aboutTime(a) ?? '99').localeCompare(b.time ?? aboutTime(b) ?? '99') || Number(a.time !== null) - Number(b.time !== null) || a.item.createdAt.localeCompare(b.item.createdAt)
 
 /** Whether somebody can drag it to another spot. What has a time stays in the order of time. */
 export const canMove = (e: Entry): boolean => e.part === 'start' && !e.time
@@ -35,9 +42,9 @@ function inOrder(entries: Entry[]): Entry[] {
 
 /**
  * What changes when somebody drops an item on a day, behind the given one or first when that is empty. Null leaves its
- * spot to the app. Everything else stays where it stands.
+ * spot to the app, or to the hour it was dropped at. Everything else stays where it stands.
  */
-export function placings(items: Item[], item: Item, day: string, behind: string | null): Placing[] {
+export function placings(items: Item[], item: Item, day: string, behind: string | null, near: string | null = null): Placing[] {
   const before = item.startDate ? entriesOn(items, item.startDate) : []
   const at = before.findIndex((e) => e.item.id === item.id)
   const out: Placing[] = []
@@ -46,10 +53,10 @@ export function placings(items: Item[], item: Item, day: string, behind: string 
     // What stood behind it moves up, and what stood behind the same thing comes after it now.
     const left = i.behind === item.id ? before[at - 1]?.item.id ?? '' : i.behind
     const now = behind !== null && i.startDate === day && left === behind ? item.id : left
-    if (now !== i.behind) out.push({ id: i.id, startDate: i.startDate, endDate: i.endDate, behind: now })
+    if (now !== i.behind) out.push({ id: i.id, startDate: i.startDate, endDate: i.endDate, behind: now, near: i.near })
   }
   const days = item.startDate ? daysBetween(item.startDate, day) : 0
-  return [...out, { id: item.id, startDate: day, endDate: item.endDate && addDays(item.endDate, days), behind }]
+  return [...out, { id: item.id, startDate: day, endDate: item.endDate && addDays(item.endDate, days), behind, near }]
 }
 
 /** What happens on a day. Stays are left out because they have their own row. */
@@ -107,13 +114,22 @@ type Dates = Pick<Trip, 'startDate' | 'endDate'>
 /** Whether the calendar of a trip is split into weeks. Up to 8 days fit in one row. */
 export const inWeeks = (trip: Dates): boolean => daysBetween(trip.startDate, trip.endDate) >= 8
 
-/** Rows of the calendar. A longer trip gets whole weeks from Monday to Sunday, so its first and last row can hold days outside the trip. */
-export function calendarRows(trip: Dates): string[][] {
+/**
+ * Rows of the calendar. A longer trip gets whole weeks, so its first and last row can hold days outside the trip. They
+ * start on Monday, or on the weekday the trip starts.
+ */
+export function calendarRows(trip: Dates, fromFirstDay = false): string[][] {
   if (!inWeeks(trip)) return [dayRange(trip.startDate, trip.endDate)]
   const rows: string[][] = []
-  const monday = addDays(trip.startDate, -((weekdayIndex(trip.startDate) + 6) % 7))
-  for (let day = monday; day <= trip.endDate; day = addDays(day, 7)) rows.push(dayRange(day, addDays(day, 6)))
+  const first = fromFirstDay ? trip.startDate : addDays(trip.startDate, -((weekdayIndex(trip.startDate) + 6) % 7))
+  for (let day = first; day <= trip.endDate; day = addDays(day, 7)) rows.push(dayRange(day, addDays(day, 6)))
   return rows
+}
+
+/** Seven days at a time from the first day of a trip. The last ones end with the trip, so no day is empty. */
+export function calendarPages(trip: Dates): string[][] {
+  const rows = calendarRows(trip, true)
+  return rows.length < 2 ? rows : [...rows.slice(0, -1), dayRange(addDays(trip.endDate, -6), trip.endDate)]
 }
 
 export const outsideTrip = (trip: Trip, item: Item): boolean =>

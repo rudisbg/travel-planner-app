@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react'
 import { rangeLabel, today, writeDatesAs } from '../../shared/dates'
 import { notesSince } from '../../shared/notes'
 import type { Item, ItemFields, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
@@ -34,7 +34,8 @@ export function App() {
   const [version, setVersion] = useState<string | null>(null)
   const [column, setColumn] = useState<HTMLElement | null>(null)
   const [lit, light] = useState<string | null>(null)
-  const around = useMemo<Around>(() => ({ column, light }), [column])
+  const [covered, cover] = useState<number | null>(null)
+  const around = useMemo<Around>(() => ({ column, light, cover }), [column])
 
   const act = useCallback<AppContext['act']>(async (name, ...args) => {
     const result = await window.planner.call(name, ...args)
@@ -115,8 +116,8 @@ export function App() {
   return (
     <Context value={context}>
      <AroundContext value={onMap ? around : null}>
-      <div className={'app' + (onMap ? ` map-look on-${where}` : '')}>
-        {onMap && where !== 'map' && <Backdrop trip={trip} at={where} lit={lit} />}
+      <div className={'app' + (onMap ? ` map-look on-${where}` : '')} style={covered === null ? undefined : { '--covered': `${covered}px` } as CSSProperties}>
+        {onMap && where !== 'map' && <Backdrop trip={trip} at={where} lit={lit} covered={covered} />}
         {onMap && <div className="column" ref={setColumn} />}
         {update.step === 'ready' && !later && (
           <div className="update" role="status">

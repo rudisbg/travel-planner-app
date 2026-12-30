@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:f
 import { extname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { categoryOf } from '../shared/categories'
-import { addDays } from '../shared/dates'
+import { addDays, isTime } from '../shared/dates'
 import { NO_TRANSPORT, type Transport } from '../shared/transport'
 import { MAX_PLANS } from '../shared/stays'
 import { sameName as same, type Point, type SpotFields } from '../shared/spots'
@@ -19,6 +19,7 @@ import { MAP_AND_CURRENCIES } from './migrate-3'
 import { TRANSPORT_AND_MEMORIES } from './migrate-4'
 import { pinsAndKinds } from './migrate-5'
 import { ORDER_IN_A_DAY } from './migrate-6'
+import { hoursAndFrames } from './migrate-7'
 import { UserError } from './user-error'
 
 /** Each entry moves the database one version up. Never change one that has shipped; add a new one. */
@@ -48,7 +49,8 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   MAP_AND_CURRENCIES,
   TRANSPORT_AND_MEMORIES,
   pinsAndKinds,
-  ORDER_IN_A_DAY
+  ORDER_IN_A_DAY,
+  hoursAndFrames
 ]
 
 const DEFAULTS: Settings = {
@@ -320,7 +322,7 @@ export class Store {
     }
     if (same('endLat', 'endLon') && next.endPlace.trim() !== old.endPlace.trim()) Object.assign(next, { endLat: null, endLon: null })
     refuse(itemProblems(next))
-    this.update('items', id, { ...only(next, ITEM_KEYS), behind: next.startDate === old.startDate ? old.behind : null, updatedAt: new Date().toISOString() })
+    this.update('items', id, { ...only(next, ITEM_KEYS), behind: next.startDate === old.startDate ? old.behind : null, near: next.startTime ? null : old.near, updatedAt: new Date().toISOString() })
     if (stopId && next.kind !== 'stay') this.update('items', id, { stopId: null })
     this.settleStay(id)
   }
@@ -328,11 +330,12 @@ export class Store {
   /** Puts things without a time on another spot in the calendar. Only another day counts as an edit. */
   placeItems(placings: Placing[]): void {
     this.transaction(() => {
-      for (const { id, startDate, endDate, behind } of placings) {
+      for (const { id, startDate, endDate, behind, near } of placings) {
         const old = this.item(id)
         if (old.startTime || (behind && this.item(behind).tripId !== old.tripId)) throw new UserError('Only things without a time can be moved in a day.')
+        if (near !== null && !isTime(near)) throw new UserError('That is not an hour of the day.')
         refuse(itemProblems({ ...old, startDate, endDate }))
-        this.update('items', id, { startDate, endDate, behind, ...(startDate === old.startDate ? {} : { updatedAt: new Date().toISOString() }) })
+        this.update('items', id, { startDate, endDate, behind, near, ...(startDate === old.startDate ? {} : { updatedAt: new Date().toISOString() }) })
       }
     })
   }

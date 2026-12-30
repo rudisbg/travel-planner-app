@@ -1,5 +1,6 @@
 import { addDays, dateNumber, dateStyle, dayRange, daysBetween, dayWithin, isDay, longDay, rangeLabel, shortDay, toDay, today, weekdayIndex } from './dates'
 import { CURRENCIES, money, toNumber } from './money'
+import { writeColons } from './typed-times'
 import { TRAVEL_KINDS as TRAVEL, type ItemFields, type Kind, type Trip } from './types'
 
 export interface QuickAdd {
@@ -122,6 +123,7 @@ function readWith(sentence: string, price: PriceAt | null, trip: TripDates, curr
   take(rx('(?:already\\s+)?booked'), () => { out.booked = true })
   if (!price) take(/\sfree(?:\s(?:entry|entrance|admission))?\s*$/iu, () => { out.price = 0 })
 
+  text = writeColons(text, Number(trip.startDate.slice(0, 4)))
   const tokens = findTokens(text, trip, price !== null)
   const { rest, half } = placeTokens(text, tokens, trip, out)
   text = rest

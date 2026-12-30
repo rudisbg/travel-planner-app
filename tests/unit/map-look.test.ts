@@ -21,6 +21,18 @@ describe('a day by the hour', () => {
     expect(dinner!.top).toBe(12)
     expect(show!.top).toBe(13)
   })
+  it('keeps what was dragged to an hour there, and makes room around it', () => {
+    const dropped = { start: null, end: null, near: '10:30' }
+    expect(spanOf([{ ...dropped, near: '05:15' }, { ...dropped, near: '22:30' }])).toEqual({ from: 5, to: 24 })
+    const [flight, cards, tour] = blocks(timed('09:00', '13:00'), dropped, timed('15:00'))
+    expect([flight, cards, tour]).toEqual([{ top: 2, height: 1.5 }, { top: 3.5, height: 1 }, { top: 8, height: 1 }])
+    expect(blocks({ ...dropped, near: '14:45' }, timed('15:00')).map((b) => b.top)).toEqual([7, 8])
+  })
+  it('puts what could be anywhere in a gap before a late one, so the day stays as long as it is', () => {
+    const any = { start: null, end: null, free: true }
+    expect(blocks(timed('10:00', '12:00'), timed('21:00'), any).map((b) => b.top)).toEqual([3, 14, 13])
+    expect(blocks(timed('10:00', '12:00'), any).map((b) => b.top)).toEqual([3, 5])
+  })
   it('keeps the order without one covering another when there is little room', () => {
     const list = blocks(timed('09:00', '13:00'), timed('10:00'), loose(), loose(), timed('10:30'), loose('08:00'))
     list.slice(1).forEach((b, i) => expect(b.top).toBeGreaterThanOrEqual(list[i]!.top + list[i]!.height - 1e-9))

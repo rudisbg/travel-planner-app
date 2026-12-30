@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { categoryLine, categoryOf } from '../../../shared/categories'
 import { dayRange, longDay, shortDay, today } from '../../../shared/dates'
-import { entriesOn, nightBlocks, outsideTrip, stayName, type Entry } from '../../../shared/plan'
+import { endsAtNight, entriesOn, nightBlocks, outsideTrip, stayName, type Entry } from '../../../shared/plan'
 import { money } from '../../../shared/money'
 import { parseQuickAdd } from '../../../shared/quickadd'
 import { partTitle, wayOf } from '../../../shared/transport'
@@ -43,7 +43,7 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   const onMap = useOnMap()
   const onDay = (day: string): Entry[] => entriesOn(shown, day).filter(({ item }) => onMap || (item.kind !== 'car' && !TRAVEL_KINDS.includes(item.kind)))
   const arrange = useArrange(trip, items, onDay)
-  const when = ({ item, part, time: at }: Entry): string => (!at ? 'Any time' : part === 'start' && item.endTime && (!item.endDate || item.endDate === item.startDate) ? `${at} – ${item.endTime}` : at)
+  const when = ({ item, part, time: at }: Entry): string => (!at ? 'Any time' : part === 'start' && item.endTime && (!item.endDate || item.endDate === item.startDate || (onMap && endsAtNight(item))) ? `${at} – ${item.endTime}` : at)
   const dated = shown.filter((i) => i.startDate && (i.endDate ?? i.startDate) >= trip.startDate && i.startDate <= trip.endDate)
   const nights = nightBlocks(trip, shown).filter((b) => b.stay || show === 'all')
   const itemOf = (id: string): Item => dated.find((i) => i.id === id)!
@@ -65,7 +65,7 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   if (onMap) {
     const dates = (i: Item): string => (i.startDate ? `${i.title}, ${shortDay(i.startDate)}, outside the trip` : i.title)
     return <>
-      <WeekSheet trip={trip} showDay={current?.startDate ?? null} onDay={onDay} picked={picked} pick={pick} when={when} arrange={arrange}
+      <WeekSheet trip={trip} showDay={current?.startDate ?? null} under={current !== undefined || exporting} onDay={onDay} picked={picked} pick={pick} when={when} arrange={arrange}
         gaps={show === 'all' ? aroundTrip(data, trip).parts.filter((p) => p.state === 'gap' && trip.endDate >= today()).map((p) => ({ key: p.key, day: p.day, title: partTitle(p), open: () => go({ at: 'trip', id: trip.id, tab: 'transport', part: p.key }) })) : []}
         nights={nights.map((b) => ({ key: b.from, from: b.from, to: b.to, name: b.stay ? b.stay.title : 'No stay booked yet', booked: Boolean(b.stay), pressed: b.stay?.id === picked && b.stay !== null, open: () => (b.stay ? pick(b.stay.id) : go({ at: 'trip', id: trip.id, tab: 'stays' })) }))}>
         <QuickAdd trip={trip} onAdded={(id) => { setPicked(id); setShow('all') }} />

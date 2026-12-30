@@ -1,12 +1,12 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { longDay, shortDay } from '../../../shared/dates'
 import { money } from '../../../shared/money'
 import { cornersOf, distance, sameName } from '../../../shared/spots'
 import {
-  NO_TRANSPORT, blankRental, daysIn, legCost, legItem, needsBooking, openRentals, otherTravel, partTitle, partsOf, pickedOffer, rentalSpan, timingOf, transportCost, wayName, WAYS, WAY_LABEL,
+  NO_TRANSPORT, blankRental, daysIn, legCost, legItem, needsBooking, openRentals, otherTravel, partTitle, partsOf, pickedOffer, rentalSpan, arrivalDay, timingOf, transportCost, wayName, WAYS, WAY_LABEL,
   type Leg, type Part, type Transport as Plan, type Way
 } from '../../../shared/transport'
-import type { Item, Trip } from '../../../shared/types'
+import { TRAVEL_KINDS, type Item, type Trip } from '../../../shared/types'
 import { useApp, useExchange } from '../app-context'
 import { MapView } from '../map/MapView'
 import { Route } from '../map/marks'
@@ -15,15 +15,15 @@ import { costLines } from '../parts/cost-text'
 import { CurrencySelect } from '../parts/controls'
 import { Check, NotesField, NumberField, Switch, TextField, TimeField } from '../parts/fields'
 import { Icon, iconOfWay } from '../parts/Icon'
-import { Side, useLight, useOnMap } from '../parts/Side'
+import { Side, useCover, useLight, useOnMap } from '../parts/Side'
 import { useDraft } from '../parts/use-draft'
 import { CityCard, blankCity } from './CityCard'
 import { DayLine } from './DayLine'
 import { readQuick } from './quick'
 import { RentalCard } from './RentalCard'
 
-/** What is open on the right: a part of the way, or the tickets of a city. */
-type Open = { part: string } | { city: string }
+/** What is open on the right: a part of the way, the tickets of a city, or in the Map look what is no part of the way. "nothing" is there too, to see the map. */
+type Open = { part: string } | { city: string } | 'other' | 'nothing'
 /** What was last open, for each trip, so it is still there after a visit to another tab. */
 const lastOpen = new Map<string, Open>()
 
@@ -58,20 +58,38 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
   const parts = partsOf(trip, list, items, plan)
   const editing: Editing = { trip, plan, parts, change, latest }
   const show = (open: Open, withMenu = false): void => { lastOpen.set(trip.id, open); setChosen(open); setMenu(withMenu) }
-  const city = chosen && 'city' in chosen ? list.find((s) => sameName(s.name, chosen.city))?.name : undefined
+  const city = typeof chosen === 'object' && 'city' in chosen ? list.find((s) => sameName(s.name, chosen.city))?.name : undefined
   // What opens by itself stays open while it is being filled in, instead of moving on to the next gap.
   const [first] = useState(() => (parts.find((p) => p.state === 'gap') ?? parts.find((p) => p.state === 'picked') ?? parts[0]!).key)
-  const open = chosen && 'part' in chosen ? chosen.part : first
-  const part = city ? undefined : parts.find((p) => p.key === open) ?? parts.find((p) => p.state === 'gap') ?? parts[0]!
+  const open = typeof chosen === 'object' && 'part' in chosen ? chosen.part : first
   const other = otherTravel(items, parts)
+  const others = onMap && chosen === 'other' && other.length > 0
+  const part = city || others || (onMap && chosen === 'nothing') ? undefined : parts.find((p) => p.key === open) ?? parts.find((p) => p.state === 'gap') ?? parts[0]!
   const gaps = parts.filter((p) => p.state === 'gap').length
   const waiting = parts.filter((p) => p.state === 'picked').length
   const cost = transportCost(trip, list, parts, plan, ex, other)
   useLight(part?.key ?? null)
-  const showPart = (p: Part): void => show({ part: p.key }, p.state === 'gap')
+  // In the Map look a second click closes it again, so the whole route shows.
+  const closed = onMap && !part && !city && !others
+  const showPart = (p: Part): void => (onMap && p.key === part?.key ? show('nothing') : show({ part: p.key }, p.state === 'gap'))
+  const page = useRef<HTMLDivElement>(null)
+  useCover(page, closed, false)
+  useEffect(() => {
+    if (!onMap || closed) return
+    const leave = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open], :popover-open')) return
+      const field = document.activeElement
+      if (menu) setMenu(false)
+      // Leaving a field saves what is in it. The next Esc closes the box.
+      else if (field instanceof HTMLElement && field.matches('input:not([type="checkbox"]), textarea, select')) field.blur()
+      else { lastOpen.set(trip.id, 'nothing'); setChosen('nothing') }
+    }
+    window.addEventListener('keydown', leave)
+    return () => window.removeEventListener('keydown', leave)
+  }, [onMap, closed, menu, trip.id])
 
   return (
-    <div className="stack transport">
+    <div className="stack transport" ref={page}>
       <Side label="Getting around">
       <div className="row stays-head">
         <div>
@@ -109,7 +127,7 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
             return [
               <PartButton key={p.key} part={p} way={found.ways.find((w) => w.key === p.key)} plan={plan} parts={parts} on={p === part} onOpen={() => showPart(p)} />,
               stretch && (
-                <button key={'stop ' + p.key} className="stop-line" aria-pressed={city === stretch.name} onClick={() => show({ city: stretch.name })}>
+                <button key={'stop ' + p.key} className="stop-line" aria-pressed={city === stretch.name} onClick={() => show(onMap && city === stretch.name ? 'nothing' : { city: stretch.name })}>
                   <i /><b>{stretch.name}</b>
                   <small>{stretch.from === stretch.to ? shortDay(stretch.from) : `${shortDay(stretch.from)} to ${shortDay(stretch.to)}`}</small>
                   <small className="tickets">{tickets && covered > 0 ? `City tickets: ${covered} of ${days!.length} ${days!.length === 1 ? 'day' : 'days'}` : tickets ? 'City tickets' : 'Add city tickets'}</small>
@@ -117,16 +135,20 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
               )
             ]
           })}
+          {onMap && other.length > 0 && <button className="part-line other-line" aria-pressed={others} onClick={() => show(others ? 'nothing' : 'other')}>
+            <span><b>Other travel</b><small>{other.length === 1 ? other[0]!.title : `${other.length} trips`}</small></span>
+          </button>}
         </Journey>
-        <div className="around-right">
+        {!closed && <div className="around-right">
+          {onMap && <button className="icon-button close" aria-label="Close" onClick={() => show('nothing')}>✕</button>}
           {part && <PartCard key={part.key} part={part} editing={editing} menu={menu} onMenu={setMenu} />}
           {part?.rental && <RentalCard key={part.rental.id} rental={part.rental} editing={editing} />}
           {city && <CityCard key={city} city={city} days={daysIn(list, city)} tickets={plan.tickets.find((t) => sameName(t.city, city)) ?? blankCity(city, ex.currency)} editing={editing} />}
-          {other.length > 0 && <section className="card other-travel" aria-label="Other travel">
+          {(onMap ? others : other.length > 0) && <section className="card other-travel" aria-label="Other travel">
             <h2>Other travel</h2>
             {other.map((i) => <InCalendar key={i.id} item={i} part={null} editing={editing} />)}
           </section>}
-        </div>
+        </div>}
       </div>
       {large && <LargeMap found={found} parts={parts} open={part?.key} onPart={(p) => show({ part: p.key })} onClose={() => setLarge(false)} />}
     </div>
@@ -277,6 +299,18 @@ function WayPicker({ part, open, onOpen, onPick }: { part: Part; open: boolean; 
 function LegForm({ part, leg, editing: { trip, change, latest } }: { part: Part; leg: Leg; editing: Editing }) {
   const { act, say } = useApp()
   const [quick, setQuick] = useState('')
+  /** What the line filled in, and what was there before. */
+  const wrote = useRef<Record<string, { was: unknown; now: unknown }>>({})
+  /** The 930 in "930 euro" was a time until the last word came. */
+  const takenBack = (read: Partial<Leg>): Partial<Leg> => {
+    const back: Record<string, unknown> = {}
+    for (const [key, { was, now }] of Object.entries(wrote.current)) {
+      if (key in read) continue
+      if (leg[key as keyof Leg] === now) back[key] = was
+      delete wrote.current[key]
+    }
+    return back
+  }
   const set = (changes: Partial<Leg>): void => change((plan) => ({
     ...plan, legs: plan.legs.map((l) => {
       if (l.id !== leg.id) return l
@@ -299,7 +333,10 @@ function LegForm({ part, leg, editing: { trip, change, latest } }: { part: Part;
         setQuick(e.target.value)
         // The company is only known once the last word is whole.
         const { company: _, ...read } = readQuick(e.target.value)
-        if (Object.keys(read).length) set(read)
+        const back = e.target.value.length > quick.length ? takenBack(read) : {}
+        for (const key of Object.keys(read) as (keyof typeof read)[]) wrote.current[key] ??= { was: leg[key], now: null }
+        for (const [key, value] of Object.entries(read)) wrote.current[key]!.now = value
+        if (Object.keys(read).length || Object.keys(back).length) set({ ...back, ...read })
       }} onBlur={keepCompany} onKeyDown={(e) => { if (e.key === 'Enter') keepCompany() }} />
     </label>
     <div className="auto-form">
@@ -339,11 +376,17 @@ function InCalendar({ item, part, editing: { trip } }: { item: Item; part: Part 
       say({ text: booked ? `${item.title} is booked.` : `${item.title} is not booked anymore.`, undo: () => void act('changeItem', item.id, { booked: !booked }) })
     }
   }
+  const underway = TRAVEL_KINDS.includes(item.kind) && item.startDate !== null
+  const setTimes = (times: Partial<Pick<Item, 'startTime' | 'endTime'>>): void => { void act('changeItem', item.id, { ...times, endDate: arrivalDay(item, times) }) }
   const lines: ReactNode[] = [[when, until].filter(Boolean).join(' to '), cost && [cost.total, ...cost.rest].join(', ')].filter(Boolean)
   return (
     <div className="in-calendar">
       <b>{item.title}</b>
       {lines.map((l, i) => <div key={i} className="num">{l}</div>)}
+      {underway && <div className="row leg-times">
+        <TimeField label="Leaves" value={item.startTime} onSave={(startTime) => setTimes({ startTime })} />
+        <TimeField label={item.endDate && item.endDate !== item.startDate ? `Arrives, ${longDay(item.endDate)}` : 'Arrives'} value={item.endTime} onSave={(endTime) => setTimes({ endTime })} />
+      </div>}
       {item.info && <p className="soft">{item.info}</p>}
       <div className="row">
         <button className="link-button" onClick={() => editItem(trip, item)}>Edit</button>

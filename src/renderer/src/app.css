@@ -391,6 +391,9 @@ button:disabled { cursor: default; opacity: .55; }
 .quick-line { max-width: 480px; }
 .in-calendar { display: flex; flex-direction: column; gap: 4px; }
 .in-calendar > b { font-size: 18px; }
+/* A little lower than other fields, because the box lies on the map. */
+.leg-times { gap: 10px 14px; margin: 4px 0; }
+.leg-times input { width: 150px; }
 .in-calendar p { white-space: pre-wrap; }
 .in-calendar + .in-calendar { border-top: 1px solid var(--card-line); padding-top: 12px; }
 

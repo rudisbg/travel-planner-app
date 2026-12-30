@@ -4,7 +4,7 @@ import { sameName } from './spots'
 import { TRAVEL_KINDS, type Item, type Kind, type Memories, type Photo, type PlaceMemory, type Trip } from './types'
 
 export const NO_MEMORIES: Memories = { who: '', best: '', next: '', folder: null, places: [] }
-export const blankMemory = (name: string): PlaceMemory => ({ name, rating: 0, story: '', photos: [], main: null })
+export const blankMemory = (name: string): PlaceMemory => ({ name, rating: 0, story: '', photos: [], main: null, frames: {} })
 
 /** A place of a trip that is over, with what happened there and what is remembered of it. */
 export interface Visited {
@@ -29,7 +29,8 @@ export function visited(trip: Trip, list: Stretch[], items: Item[], memories: Me
     // Something at another place of the trip is told there.
     const done = there.flatMap((s) => s.things).map((e) => e.item).filter((i) => (mine(i) ?? name) === name)
     const visits = more.includes(name) ? items.filter((i) => i.startDate && mine(i) === name) : []
-    const things = [...new Set([...done, ...visits])].filter((i) => i.kind !== 'stay' && i.kind !== 'car' && !TRAVEL_KINDS.includes(i.kind)).map((i) => ({ kind: i.kind, text: i.title }))
+    // By day, so a shortened list holds what came first.
+    const things = [...new Set([...done, ...visits])].sort((a, b) => (a.startDate ?? '9').localeCompare(b.startDate ?? '9')).filter((i) => i.kind !== 'stay' && i.kind !== 'car' && !TRAVEL_KINDS.includes(i.kind)).map((i) => ({ kind: i.kind, text: i.title }))
     return {
       name, days: there.map(({ from, to }) => ({ from, to })), nights: there.reduce((sum, s) => sum + daysBetween(s.from, s.to), 0), things: [...beds, ...things],
       memory: memories.places.find((p) => sameName(p.name, name)) ?? blankMemory(name)

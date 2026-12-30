@@ -15,11 +15,28 @@ const lines = heights.contourProtocolUrl({
   contourLayer: 'contours', elevationKey: 'ele', levelKey: 'level', extent: 4096, buffer: 1
 })
 
+/** The credits show for 5 seconds once after the app starts, and then wait behind their button, as OpenStreetMap allows. */
+const SHOWN = 5000
+let until: number | null = null
+function foldCredits(credits: HTMLElement): void {
+  // They open by themselves once the map knows what it is made from.
+  const watch = new MutationObserver(() => {
+    if (!credits.classList.contains('maplibregl-compact-show')) return
+    watch.disconnect()
+    until ??= Date.now() + SHOWN
+    const fold = (): void => { credits.classList.remove('maplibregl-compact-show'); credits.removeAttribute('open') }
+    if (until > Date.now()) setTimeout(fold, until - Date.now())
+    else fold()
+  })
+  watch.observe(credits, { attributes: true, attributeFilter: ['class'] })
+}
+
 export function draw(container: HTMLElement, look: Look, options: Partial<MapOptions>): Map {
   const map = new Map({ container, style: mapStyle(look, lines), attributionControl: false, dragRotate: false, maxPitch: 0, maxZoom: 18, fadeDuration: 150, ...options })
   map.touchZoomRotate.disableRotation()
   map.keyboard.disableRotation()
   map.addControl(new AttributionControl({ compact: true }), 'bottom-right')
+  foldCredits(container.querySelector<HTMLElement>('.maplibregl-ctrl-attrib')!)
   return map
 }
 export { Marker, ScaleControl }

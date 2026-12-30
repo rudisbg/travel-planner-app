@@ -210,8 +210,8 @@ export const SAMPLES: Sample[] = [
     memories: {
       who: 'Marta', best: 'The first tram up the hill\nSunset from the poppy field', next: 'Stay a night in Sintra\nBring better shoes for the stairs', folder: null,
       places: [
-        { name: 'Lisbon', rating: 4, story: 'Steep streets, good coffee and laundry in every window. We walked more than planned and did not mind.', photos: ['preset:poppies', 'preset:edinburgh'], main: 'preset:poppies' },
-        { name: 'Sintra', rating: 5, story: 'We were there before the buses and had the garden to ourselves.', photos: ['preset:hills'], main: null }
+        { name: 'Lisbon', rating: 4, story: 'Steep streets, good coffee and laundry in every window. We walked more than planned and did not mind.', photos: ['preset:poppies', 'preset:edinburgh'], main: 'preset:poppies', frames: {} },
+        { name: 'Sintra', rating: 5, story: 'We were there before the buses and had the garden to ourselves.', photos: ['preset:hills'], main: null, frames: {} }
       ]
     }
   }

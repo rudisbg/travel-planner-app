@@ -33,7 +33,7 @@ trips are saved, it first puts a copy in the `before-update` folder there.
 ## Publishing a version
 
 1. Raise `version` in `package.json`.
-2. Describe what changed at the top of `CHANGELOG.md`. A test fails without it. The app shows it after the update, and
-   the release page shows it too.
+2. Say what changed in one sentence at the top of `CHANGELOG.md`. A test fails without it. The app shows it after the
+   update, and the release page shows it too.
 3. Merge to `main`. The build makes the release, and installed copies find it within a few hours, or at once with
    **Check for a new version** in Settings.

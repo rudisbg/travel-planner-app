@@ -419,7 +419,8 @@ await step('backs up and restores', async () => {
 
 await step('keeps everything after a restart', async () => {
   await button('Larger').click()
-  await page.getByText('What was new in 0.2.0').waitFor()
+  await page.getByText('What was new in each version').click()
+  await page.locator('.notes').getByText('0.2.0', { exact: true }).waitFor()
   await app.close()
   // As if the last start was on the version before this one.
   const db = new DatabaseSync(join(home, 'data', 'trips.db'))

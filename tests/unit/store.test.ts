@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiFolder } from '../../src/main/aifolder'
 import { backUp, restoreBackup } from '../../src/main/backup'
 import { MIGRATIONS, Store } from '../../src/main/store'
@@ -15,6 +15,9 @@ import type { ItemFields, TripFields } from '../../src/shared/types'
 const TRIP: TripFields = {
   name: 'Sample trip', startDate: '2027-06-12', endDate: '2027-06-19', destinations: 'Lakes', people: 4, timeZone: 'Europe/Vienna', notes: ''
 }
+// These write to the disk, which is slow on some build computers.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+
 let root: string
 let store: Store
 

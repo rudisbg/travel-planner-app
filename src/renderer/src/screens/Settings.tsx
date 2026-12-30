@@ -154,7 +154,7 @@ export function SettingsPage() {
             ? <button className="main-button" onClick={() => void act('installUpdate')}>Restart and update</button>
             : update.step !== 'off' && <button className="plain-button" disabled={update.step === 'checking' || update.step === 'downloading'} onClick={() => void act('checkForUpdate')}>Check for a new version</button>}
         </div>
-        {NOTES.map((n) => <details key={n.version} className="setting"><summary>What was new in {n.version}</summary><NotesList notes={n} /></details>)}
+        <details className="setting"><summary>What was new in each version</summary><NotesList notes={NOTES} /></details>
         <p className="soft">Cover photos from the Ubuntu wallpapers, cropped. CC BY-SA 4.0: hills by arman1992, fjord by madsrh, green lake by Uday Nakade, Mount Fuji by João Amaral, river houses by Keanu Kerr, larches by mendhak. CC BY 2.0: canyon by Rihards Vilks, poppies by Γιωργος Αργυροπουλος. Lettering: National Park and Figtree, SIL Open Font License. Map and routes: OpenFreeMap, © OpenMapTiles, data from © OpenStreetMap contributors. Heights: Terrain Tiles on AWS. Place search: Photon by komoot. Cities: GeoNames, CC BY 4.0. Exchange rates: Frankfurter, from central banks.</p>
       </section>
     </main>

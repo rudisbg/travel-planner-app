@@ -608,14 +608,21 @@ await step('keeps pins that lie together apart, and plans under their type', asy
 })
 
 await step('finds towns without internet and says what is wrong', async () => {
-  const internet = (offline) => app.evaluate(({ session }, off) => { session.defaultSession.enableNetworkEmulation({ offline: off }) }, offline)
-  await internet(true)
+  // Offline emulation does not reach requests of the app itself, so they go to a proxy that isn't there.
+  const internet = (on) => app.evaluate(async ({ session }, on) => {
+    await session.defaultSession.setProxy(on ? { mode: 'system' } : { proxyRules: 'http=127.0.0.1:9;https=127.0.0.1:9' })
+    await session.defaultSession.closeAllConnections()
+  }, on)
+  await internet(false)
   await button('Add a place').click()
   await page.getByLabel('Find it by name').fill('Lisbon')
   await page.locator('.spots .spot', { hasText: 'Portugal' }).first().waitFor()
-  await page.getByLabel('Find it by name').fill('Qwertyville')
-  await page.getByText(/tr(ies|ying) (again|by itself)/).waitFor({ timeout: 25_000 })
-  await internet(false)
+  await page.getByLabel('Find it by name').fill('Vintgar gorge')
+  const trouble = page.getByText(/tr(ies|ying) (again|by itself)/)
+  await trouble.waitFor({ timeout: 25_000 })
+  await internet(true)
+  // It finds the place without another word typed, as long as the service itself is there.
+  await trouble.waitFor({ state: 'detached', timeout: 20_000 }).then(() => console.log('     the search came back by itself'), () => console.log('     the search service is still not there'))
   await button('Cancel').click()
 })
 

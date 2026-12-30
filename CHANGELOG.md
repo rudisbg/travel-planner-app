@@ -2,6 +2,10 @@
 
 What changed in each version of the travel planner, newest first.
 
+## 0.5.5
+
+"Pin on map" for plans without a pin, nights in each place when you start a trip, your flight home on the Transport map when you click it, calmer dots on the map, and many small fixes.
+
 ## 0.5.4
 
 iPhone photos open directly and can be put in order and framed, ratings have half stars, the calendar and recap of the Map look fit your trip and photos better, and times such as `1005` need no colon.

@@ -28,12 +28,13 @@ The app uses these services, all free and without an account:
 The icon is `build/icon.ico`, with a simpler drawing for the small sizes. `build/icon.png` is the large one on its own.
 
 Trips are saved in `%APPDATA%\Travel planner\data`. They are never part of this repository. When an update changes how
-trips are saved, it first puts a copy in the `before-update` folder there.
+trips are saved, it first puts a copy in the `before-update` folder there. The last three copies are kept, and what was removed
+in the app is deleted for good after 30 days.
 
 ## Publishing a version
 
 1. Raise `version` in `package.json`.
 2. Say what changed in one sentence at the top of `CHANGELOG.md`. A test fails without it. The app shows it after the
-   update, and the release page shows it too.
+   update, and the release page shows it too. The build also puts what the file says about older versions on their pages.
 3. Merge to `main`. The build makes the release, and installed copies find it within a few hours, or at once with
    **Check for a new version** in Settings.

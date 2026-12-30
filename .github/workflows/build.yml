@@ -85,3 +85,20 @@ jobs:
             # latest.yml is what installed copies read to find this version.
             gh release create "$version" Travel-planner-setup-*.exe Travel-planner-setup-*.blockmap latest.yml --target "$GITHUB_SHA" --title "Travel planner $version" --notes-file notes.md
           fi
+      - name: Give the older release pages the short notes of CHANGELOG.md
+        # Only their text, and what stands under the line stays. "Latest" stays with this version, because installed copies update to it.
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          for v in $(awk '/^## /{print $2}' CHANGELOG.md); do
+            [ "$v" != "$version" ] || continue
+            page="repos/$GITHUB_REPOSITORY/releases"
+            id="$(gh api "$page/tags/v$v" --jq .id 2>/dev/null)" || continue
+            gh api "$page/$id" --jq .body | tr -d '\r' > old.md
+            awk -v v="$v" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > new.md
+            printf '\n---\n' >> new.md
+            awk '/^---$/{text = ""; next} {text = text $0 "\n"} END{printf "%s", text}' old.md >> new.md
+            if [ "$(cat old.md)" != "$(cat new.md)" ]; then
+              gh api -X PATCH "$page/$id" -F body=@new.md -f make_latest=false --silent
+              echo "v$v has its short notes"
+            fi
+          done

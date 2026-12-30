@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { inWholes, summarise } from '../../../shared/costs'
 import { daysBetween, rangeLabel, shortDay } from '../../../shared/dates'
 import { averageRating, linesOf, NO_MEMORIES, photosOf, visited, type Visited } from '../../../shared/memories'
-import { money } from '../../../shared/money'
+import { money, plainNumber } from '../../../shared/money'
 import { cornersOf, type RouteStop } from '../../../shared/spots'
 import type { Photo, Trip } from '../../../shared/types'
 import { coverUrl, photoUrl, useApp, useExchange } from '../app-context'
@@ -57,7 +57,7 @@ export function Recap({ trip }: { trip: Trip }) {
 
   return <>
     <Bar at="trip" title={onMap ? trip.name : 'Past trip'} dates={onMap ? rangeLabel(trip.startDate, trip.endDate) : undefined}
-      about={<>{memories.who && <div>With {memories.who}</div>}{rating !== null && <div className="row"><Stars rating={rating} size={24} /><b>{rating} of 5</b></div>}</>}
+      about={<>{memories.who && <div>With {memories.who}</div>}{rating !== null && <div className="row"><Stars rating={rating} size={24} /><b>{plainNumber(rating, 1)} of 5</b></div>}</>}
       actions={<button className="main-button row" onClick={() => go({ at: 'trip', id: trip.id, tab: 'memories' })}><Icon name="pen" size={20} />Edit trip</button>} />
     {!onMap && <div className="hero">
       <img src={coverUrl(trip.cover)} alt="" />
@@ -65,7 +65,7 @@ export function Recap({ trip }: { trip: Trip }) {
         <h2>{trip.name}</h2>
         <p className="num">{rangeLabel(trip.startDate, trip.endDate)}</p>
         {memories.who && <p>With {memories.who}</p>}
-        {rating !== null && <div className="row"><Stars rating={rating} size={34} /><b className="num">{rating} of 5</b></div>}
+        {rating !== null && <div className="row"><Stars rating={rating} size={34} /><b className="num">{plainNumber(rating, 1)} of 5</b></div>}
       </div>
     </div>}
     <main className="page recap">
@@ -73,7 +73,7 @@ export function Recap({ trip }: { trip: Trip }) {
       <Side card className="recap-facts num" label="In short">
         <div><b>{days}</b>{days === 1 ? 'day' : 'days'}</div>
         <div><b>{places.length}</b>{places.length === 1 ? 'place' : 'places'}</div>
-        {far > 0 && <div><b>{far.toLocaleString('en-GB')}</b>{miles ? 'miles' : 'km'}{byCar ? ' by car' : ' between places'}</div>}
+        {far > 0 && <div><b>{plainNumber(far)}</b>{miles ? 'miles' : 'km'}{byCar ? ' by car' : ' between places'}</div>}
         {costs.perPerson > 0 && <div><b>{money(costs.perPerson, ex.currency)}</b>{perPerson}</div>}
       </Side>
       {empty && <section className="card row"><h2>How was it?</h2><button className="main-button push" onClick={() => go({ at: 'trip', id: trip.id, tab: 'memories' })}>Add stars, photos and a few words</button></section>}

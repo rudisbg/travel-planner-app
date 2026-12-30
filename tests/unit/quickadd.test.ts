@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { addDays, today } from '../../src/shared/dates'
 import { toNumber } from '../../src/shared/money'
 import { parseQuickAdd } from '../../src/shared/quickadd'
 
@@ -63,7 +64,7 @@ describe('quick add', () => {
   it('reads a car rental with both days and times', () => {
     expect(read('car rental jun 12 10:00 to jun 19 12:00 €56.25 per day booked')).toMatchObject({
       kind: 'car', title: 'Car rental', startDate: '2027-06-12', startTime: '10:00', endDate: '2027-06-19', endTime: '12:00',
-      price: 450, booked: true, hint: '€56.25 a day for 8 days.'
+      price: 450, booked: true, hint: '€56,25 a day for 8 days.'
     })
   })
 
@@ -111,6 +112,43 @@ describe('quick add', () => {
   ])('%s', (sentence, want) => {
     expect(read(sentence, winter)).toMatchObject({ title: 'Museum', problem: '', ...want })
   })
+  it.each([
+    ['train lisbon to porto jun 14 9:15', { title: 'Train lisbon to porto', place: 'Lisbon', endPlace: 'Porto', startTime: '09:15' }],
+    ['night bus Riga to Vilnius jun 14 22:00', { place: 'Riga', endPlace: 'Vilnius' }],
+    ['bus tickets to Porto jun 14', { place: '', endPlace: 'Porto' }],
+    ['bus 28 to Alfama jun 14', { place: '', endPlace: 'Alfama' }],
+    ['dinner at 8 jun 14', { title: 'Dinner', startTime: '20:00' }],
+    ['dinner 7-9 jun 14', { startTime: '19:00', endTime: '21:00' }],
+    ['dinner 7:30 jun 14', { startTime: '19:30' }],
+    ['dinner 07:30 jun 14', { startTime: '07:30' }],
+    ['lunch at 1 jun 14', { startTime: '13:00' }],
+    ['breakfast at 8 jun 14', { startTime: '08:00' }],
+    ['concert 11:00 jun 14', { startTime: '11:00' }],
+    ['boat tour jun 14 14h30', { title: 'Boat tour', startTime: '14:30' }],
+    ['museum 14/06/27', { title: 'Museum', startDate: '2027-06-14' }],
+    ['museum 14.6.27 15:00', { title: 'Museum', startDate: '2027-06-14', startTime: '15:00' }],
+    ['visit 9/11 memorial 14 jun', { title: 'Visit 9/11 memorial', startDate: '2027-06-14' }],
+    ['check in jun 14 15:00', { title: 'Check in', startTime: '15:00' }],
+    ['market on the 14th', { title: 'Market', startDate: '2027-06-14' }],
+    ['walk to the 5th bridge jun 14', { title: 'Walk to the 5th bridge', startDate: '2027-06-14' }],
+    ['harbour tour jun 14 free', { title: 'Harbour tour', price: 0 }],
+    ['free walking tour jun 14', { title: 'Free walking tour', price: null }]
+  ])('understands the way people write: %s', (sentence, want) => {
+    expect(read(sentence)).toMatchObject({ startDate: '2027-06-14', ...want, problem: '' })
+  })
+  it('splits a price for everyone', () => {
+    const four = { ...june, people: 4 }
+    for (const words of ['€60 total', '€60 in total', '60 eur for everyone', '€60 together']) {
+      expect(read(`boat tour jun 14 ${words}`, four), words).toMatchObject({ title: 'Boat tour', price: 15, hint: expect.stringContaining('€60 for 4 people') })
+    }
+    expect(read('boat tour jun 14 €60', four)).toMatchObject({ price: 60, hint: '' })
+  })
+  it('knows today and tomorrow', () => {
+    const now = today()
+    const trip = { startDate: addDays(now, -2), endDate: addDays(now, 5) }
+    expect(read('museum tomorrow 10:00', trip)).toMatchObject({ title: 'Museum', startDate: addDays(now, 1), startTime: '10:00', problem: '' })
+    expect(read('concert tonight at 9', trip)).toMatchObject({ title: 'Concert', startDate: now, startTime: '21:00', problem: '' })
+  })
   it('leaves a distance in the name', () => {
     expect(read('hike 12,5 km 28 nov', winter)).toMatchObject({ title: 'Hike 12,5 km', price: null })
   })
@@ -134,7 +172,7 @@ describe('quick add', () => {
     expect(read('festival 27.11 - 30.11', winter)).toMatchObject({ startDate: '2026-11-27', endDate: '2026-11-30', startTime: null, price: null })
     expect(read('festival 1.12 - 3.12', winter)).toMatchObject({ startDate: '2026-12-01', endDate: '2026-12-03', startTime: null })
     expect(read('night bus 28.11 22-6', winter)).toMatchObject({ startTime: '22:00', endTime: '06:00', endDate: '2026-11-29' })
-    expect(read('dinner at 8 nov 28', winter)).toMatchObject({ startDate: '2026-11-28', startTime: '08:00', title: 'Dinner' })
+    expect(read('dinner at 8 nov 28', winter)).toMatchObject({ startDate: '2026-11-28', startTime: '20:00', title: 'Dinner' })
     expect(read('car rental 28.11 10:00 - 30.11 12:00', winter)).toMatchObject({ startDate: '2026-11-28', startTime: '10:00', endDate: '2026-11-30', endTime: '12:00' })
   })
 })

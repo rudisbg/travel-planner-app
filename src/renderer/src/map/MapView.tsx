@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { AddLayerObject, GeoJSONSource, Map as Drawn, PositionAnchor } from 'maplibre-gl'
+import type { AddLayerObject, GeoJSONSource, Map as Drawn, PositionAnchor, VectorTileSource } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { DistanceUnit, Point } from '../../../shared/spots'
 import { useApp } from '../app-context'
@@ -10,6 +10,9 @@ type Corners = [[number, number], [number, number]]
 const Current = createContext<{ map: Drawn; engine: typeof Engine } | null>(null)
 const useDrawn = (): { map: Drawn; engine: typeof Engine } => useContext(Current)!
 export const useMap = (): Drawn => useDrawn().map
+
+/** Whether a click was on a mark. That one can be gone from the page by now, so this looks at the way the click took. */
+export const onMark = (e: MouseEvent): boolean => e.composedPath().some((el) => el instanceof Element && el.classList.contains('mark'))
 
 /** Where each map was last looked at, so it is still there after a visit to another tab. */
 const lastView = new Map<string, { center: [number, number]; zoom: number }>()
@@ -22,8 +25,10 @@ export const viewOf = (remember: string): (Point & { zoom: number }) | null => i
  * A map of the world. What goes on it are its children: Mark, Lines and anything that uses useMap. Without "remember" it
  * is a picture that always shows everything between the corners.
  */
-export function MapView({ label, corners, padding, remember, unit, className = '', onClick, children, over }: {
+export function MapView({ label, corners, padding, remember, led = false, unit, className = '', onClick, children, over }: {
   label: string; corners: Corners | null; padding: number | { top: number; bottom: number; left: number; right: number }; remember?: string; unit: DistanceUnit
+  /** Something inside the map decides what is in view. */
+  led?: boolean
   className?: string; onClick?: (at: Point) => void; children?: ReactNode
   /** Buttons and boxes that lie on the map without moving with it. */
   over?: ReactNode
@@ -65,7 +70,7 @@ export function MapView({ label, corners, padding, remember, unit, className = '
       })
       drawing.on('click', (e) => {
         // A click on a mark is meant for the mark.
-        if (!(e.originalEvent.target as Element).closest('.mark')) click.current?.({ lat: e.lngLat.lat, lon: e.lngLat.wrap().lng })
+        if (!onMark(e.originalEvent)) click.current?.({ lat: e.lngLat.lat, lon: e.lngLat.wrap().lng })
       })
       drawing.on('moveend', () => {
         const { lng, lat } = drawing.getCenter()
@@ -90,7 +95,7 @@ export function MapView({ label, corners, padding, remember, unit, className = '
   const first = useRef(shown)
   useEffect(() => {
     // A map that the person moves only jumps when it gets its first places.
-    if (!drawn || !corners || first.current === shown || (moving && first.current !== 'null')) return
+    if (!drawn || led || !corners || first.current === shown || (moving && first.current !== 'null')) return
     first.current = shown
     drawn.map.fitBounds(corners, { padding, maxZoom: 11, animate: false })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -106,10 +111,15 @@ export function MapView({ label, corners, padding, remember, unit, className = '
 
   useEffect(() => {
     if (state !== 'offline') return
-    const again = (): void => { setState('fine'); setAttempt((n) => n + 1) }
+    // Asks again for what is missing. A map that never got its first answer starts over.
+    const again = (): void => {
+      if (drawn?.map.getSource<VectorTileSource>('map')?.tiles?.length) drawn.map.refreshTiles('map')
+      else { setState('fine'); setAttempt((n) => n + 1) }
+    }
+    const timer = setInterval(again, 20_000)
     window.addEventListener('online', again)
-    return () => window.removeEventListener('online', again)
-  }, [state])
+    return () => { clearInterval(timer); window.removeEventListener('online', again) }
+  }, [state, drawn])
 
   return (
     <div className={'map-box ' + className} role="group" aria-label={label}>
@@ -133,8 +143,10 @@ function Zoom() {
 }
 
 /** Keeps its children at one point of the map. With "onDrop" they can be dragged to another one. */
-export function Mark({ at, anchor = 'center', front = false, onDrop, children }: {
-  at: Point; anchor?: PositionAnchor; front?: boolean; onDrop?: (at: Point) => void; children: ReactNode
+export function Mark({ at, anchor = 'center', shift, front = false, onDrop, children }: {
+  at: Point; anchor?: PositionAnchor; front?: boolean
+  /** Moves it on the screen, away from where it really is. */
+  shift?: { x: number; y: number }; onDrop?: (at: Point) => void; children: ReactNode
 }) {
   const { map, engine } = useDrawn()
   const [element] = useState(() => {
@@ -145,8 +157,9 @@ export function Mark({ at, anchor = 'center', front = false, onDrop, children }:
   const drop = useRef(onDrop)
   drop.current = onDrop
   const draggable = onDrop !== undefined
+  const x = shift?.x ?? 0, y = shift?.y ?? 0
   useLayoutEffect(() => {
-    const marker = new engine.Marker({ element, anchor, draggable }).setLngLat([at.lon, at.lat]).addTo(map)
+    const marker = new engine.Marker({ element, anchor, draggable, offset: [x, y] }).setLngLat([at.lon, at.lat]).addTo(map)
     let dragged = false
     marker.on('dragstart', () => { dragged = true })
     marker.on('dragend', () => {
@@ -163,7 +176,7 @@ export function Mark({ at, anchor = 'center', front = false, onDrop, children }:
       element.removeEventListener('click', click, true)
       marker.remove()
     }
-  }, [map, engine, element, anchor, draggable, at.lon, at.lat])
+  }, [map, engine, element, anchor, draggable, x, y, at.lon, at.lat])
   useLayoutEffect(() => { element.style.zIndex = front ? '3' : '' }, [element, front])
   return createPortal(children, element)
 }

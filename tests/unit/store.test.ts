@@ -87,6 +87,63 @@ describe('store', () => {
     expect(store.items()).toHaveLength(1)
   })
 
+  it('moves everything in a trip along with its days, and back', () => {
+    const trip = store.addTrip(TRIP)
+    store.addItem(trip.id, { title: 'Boat tour', startDate: '2027-06-13', endDate: '2027-06-14' })
+    store.addItem(trip.id, { title: 'Swim' })
+    const gone = store.addItem(trip.id, { title: 'Museum', startDate: '2027-06-15' })
+    store.removeItem(gone.id)
+    store.addItem(trip.id, { kind: 'stay', title: 'Cabin', startDate: '2027-06-12', endDate: '2027-06-15' })
+    const leg = { id: 'a', from: 'Lakes', to: '', day: '2027-06-19', way: 'bus', name: '', needs: true, startTime: null, endTime: null, later: 0, price: null, currency: 'EUR', basis: 'person', company: '', link: '', note: '', rentalId: null, itemId: null } as Leg
+    store.saveTransport(trip.id, { legs: [leg], rentals: [], tickets: [{ city: 'Lakes', currency: 'EUR', single: 2, passes: [], on: { '2027-06-13': { pass: 'tap', start: '2027-06-13' } }, bought: false, note: '' }] })
+    const days = () => ({
+      trip: store.trips()[0]!.startDate, items: Object.fromEntries(store.items().map((i) => [i.title, [i.startDate, i.endDate]])),
+      stop: store.plans()[0]!.stops.map((s) => [s.startDate, s.endDate]), leg: store.transport(trip.id).legs[0]!.day, tickets: store.transport(trip.id).tickets[0]!.on
+    })
+    const before = days()
+    store.moveTrip(trip.id, { startDate: '2027-06-26', endDate: '2027-07-03' }, 14)
+    expect(days()).toEqual({
+      trip: '2027-06-26', items: { 'Boat tour': ['2027-06-27', '2027-06-28'], Swim: [null, null], Cabin: ['2027-06-26', '2027-06-29'] },
+      stop: [['2027-06-26', '2027-06-29']], leg: '2027-07-03', tickets: { '2027-06-27': { pass: 'tap', start: '2027-06-27' } }
+    })
+    store.restore('item', gone.id)
+    expect(store.items().find((i) => i.id === gone.id)!.startDate).toBe('2027-06-29')
+    store.removeItem(gone.id)
+    store.moveTrip(trip.id, { startDate: TRIP.startDate, endDate: TRIP.endDate }, -14)
+    expect(days()).toEqual(before)
+    expect(() => store.moveTrip(trip.id, { startDate: '2027-07-01' }, 19)).toThrow('ends before it starts')
+    expect(days()).toEqual(before)
+  })
+
+  it('puts a detached ticket back, and clears its file at the next start when nobody did', () => {
+    const trip = store.addTrip(TRIP)
+    const item = store.addItem(trip.id, { title: 'Ferry' })
+    const file = join(root, 'pass.pdf')
+    writeFileSync(file, 'one')
+    store.addTicket(item.id, file, 'one.pdf')
+    store.addTicket(item.id, file, 'two.pdf')
+    const [one] = store.items()[0]!.tickets
+    store.removeTicket(one!.id)
+    expect(store.items()[0]!.tickets.map((t) => t.name)).toEqual(['two.pdf'])
+    store.restoreTicket(one!.id)
+    expect(store.items()[0]!.tickets.map((t) => t.name)).toEqual(['one.pdf', 'two.pdf'])
+    expect(existsSync(store.ticketFile(one!.id))).toBe(true)
+    store.removeTicket(one!.id)
+    store.sweepFiles()
+    expect(readdirSync(join(store.folder, 'tickets'))).toHaveLength(1)
+  })
+
+  it('keeps an own trip photo until the next start after another one was chosen', () => {
+    const trip = store.addTrip(TRIP)
+    const covers = join(store.folder, 'covers')
+    for (const name of ['a.jpg', 'b.jpg']) writeFileSync(join(covers, name), 'photo')
+    store.setCover(trip.id, 'file:a.jpg')
+    store.setCover(trip.id, 'file:b.jpg')
+    expect(readdirSync(covers)).toEqual(['a.jpg', 'b.jpg'])
+    store.sweepFiles()
+    expect(readdirSync(covers)).toEqual(['b.jpg'])
+  })
+
   it('keeps ticket files with their item', () => {
     const item = store.addItem(store.addTrip(TRIP).id, { title: 'Flight' })
     const pdf = join(root, 'my ticket.PDF')
@@ -96,6 +153,7 @@ describe('store', () => {
     expect(ticket.name).toBe('my ticket.PDF')
     expect(readFileSync(store.ticketFile(ticket.id), 'utf8')).toBe('ticket')
     store.removeTicket(ticket.id)
+    store.sweepFiles()
     expect(readdirSync(join(store.folder, 'tickets'))).toEqual([])
   })
 })
@@ -270,13 +328,38 @@ describe('backup', () => {
     const folder = backUp(store, root)
     store.removeTrip(trip.id)
     store.addTrip({ ...TRIP, name: 'Later trip' })
-    store.changeSettings({ time24: false })
+    store.changeSettings({ distance: 'miles' })
     restoreBackup(store, folder)
     expect(store.trips().map((t) => t.name)).toEqual(['Sample trip'])
     expect(readFileSync(store.ticketFile(store.items()[0]!.tickets[0]!.id), 'utf8')).toBe('ticket')
-    expect(store.settings().time24).toBe(false)
+    expect(store.settings().distance).toBe('miles')
     expect(readdirSync(join(store.folder, 'before-restore'))).toHaveLength(1)
   })
+  it('leaves the data alone when a backup comes from a newer version', () => {
+    const trip = store.addTrip(TRIP)
+    const folder = backUp(store, root)
+    const db = new DatabaseSync(join(folder, 'trips.db'))
+    db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`)
+    db.close()
+    store.addTrip({ ...TRIP, name: 'Second' })
+    expect(() => restoreBackup(store, folder)).toThrow('newer version')
+    expect(store.trips().map((t) => t.name)).toEqual([trip.name, 'Second'])
+  })
+
+  it('leaves the data alone when a backup can only be copied halfway', () => {
+    const trip = store.addTrip(TRIP)
+    writeFileSync(join(store.folder, 'photos', 'mine.jpg'), 'photo')
+    const folder = backUp(store, root)
+    // A file where a folder should be, as after a copy that went wrong.
+    rmSync(join(folder, 'photos'), { recursive: true })
+    writeFileSync(join(folder, 'photos'), 'broken')
+    store.addTrip({ ...TRIP, name: 'Second' })
+    expect(() => restoreBackup(store, folder)).toThrow('trips are as they were')
+    expect(store.trips().map((t) => t.name)).toEqual([trip.name, 'Second'])
+    expect(readdirSync(join(store.folder, 'photos'))).toEqual(['mine.jpg'])
+    expect(readdirSync(store.folder)).not.toContain('replaced')
+  })
+
   it('leaves the data alone when the folder is not a good backup', () => {
     store.addTrip(TRIP)
     expect(() => restoreBackup(store, root)).toThrow('not a backup')
@@ -335,7 +418,7 @@ describe('transport and memories', () => {
     const [used, unused] = ['a', 'b'].map((c) => `${c.repeat(8)}-0000-4000-8000-000000000000.jpg`) as [string, string]
     for (const name of [used, unused]) writeFileSync(join(photos, name), name)
     store.saveMemories(trip.id, { ...NO_MEMORIES, who: 'Friends', places: [{ ...blankMemory('Bled'), rating: 4, photos: ['file:' + used] }] })
-    store.sweepPhotos()
+    store.sweepFiles()
     expect(readdirSync(photos)).toEqual([used])
     const copy = backUp(store, root)
     expect(readFileSync(join(copy, 'photos', used), 'utf8')).toBe(used)

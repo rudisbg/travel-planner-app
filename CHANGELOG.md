@@ -2,6 +2,39 @@
 
 What changed in each version of the travel planner, newest first.
 
+## 0.5.3
+
+### New
+
+- **Move a whole trip.** Change the first and last day under Edit trip, and the app asks whether everything in it should move along. You can undo it.
+- **Close pins become one number.** Pins that would cover each other on the map are now a circle with how many there are. A click zooms in until they come apart, and pins in the same spot spread out around it.
+- **The map comes closer** when you pick a place in the list or add a new one.
+- **The app opens where you left it,** with the same size and in the same spot on your screen.
+- **Other travel.** A flight, train or ferry in the calendar that isn't part of getting from one stay to the next, such as a day trip, now shows in the Transport tab and counts in its costs.
+
+### Changed
+
+- Prices show with a comma everywhere, as in €19,50, and so do distances. Typing a point still works.
+- Plans from the calendar stand under their own type on the Map tab, together with your saved places, with their day behind them. They have an Edit button there too, and a change shows in the calendar as well.
+- Map look: the details of a plan lie in a wide, low box above the calendar and no longer cover its buttons.
+- The Night colour of the Classic look is light blue instead of green.
+- Dates can be typed in more ways, such as `6 may` or `6/5`. Without a year the app takes the one that fits the trip.
+- The sentence box understands more, such as `train lisbon to porto`, `dinner at 8`, `14h30`, `tomorrow`, `on the 12th`, `free` and `€60 total`, which it divides by the people going.
+- Something you type and then close with Esc is no longer gone at once. The app asks first.
+- The temperature and 12-hour clock settings are gone. Nothing in the app showed a temperature, and times are always in 24 hours.
+
+### Fixed
+
+- The place search tries again by itself when it gets no answer, so you don't need to restart the app after your internet was gone. It says whether your internet or the search service is the problem, and larger cities are found without either. The map does the same.
+- Time fields no longer fill in minutes while you type, and a click selects the time so you can type over it.
+- The map and its list always fit the window. A long list scrolls inside its own box.
+- A double click no longer adds something twice.
+- A new cover photo is only kept when you press Save, and a detached ticket can be brought back with Undo.
+- Restoring a backup leaves your trips as they were when something goes wrong halfway, and refuses a backup made by a newer version of the app.
+- An empty number of people is no longer saved as one person.
+- Transport: choosing how to go no longer jumps to the next gap, a train on the day before or after you change towns is found, and driving your own car no longer asks to be confirmed as booked.
+- Map look: the whole route is in view when you open a trip, long boxes show that they scroll, and a plan late in the evening comes into view when you add it. Suggestions from the AI chat no longer cover your costs.
+
 ## 0.5.2
 
 ### New

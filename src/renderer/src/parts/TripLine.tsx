@@ -3,7 +3,6 @@ import { dateNumber, monthName, weekday } from '../../../shared/dates'
 import { lineOf, type Bed, type Ride, type Wheels } from '../../../shared/line'
 import { calendarRows, inWeeks } from '../../../shared/plan'
 import type { Trip } from '../../../shared/types'
-import { useTime } from '../app-context'
 import { Icon, type IconName } from './Icon'
 
 /** The days of a trip, the same in every tab: weekdays on top of a longer trip, and the date in each day. */
@@ -44,7 +43,6 @@ export function useTripLine({ trip, width: start, rides, beds, cars, ride, bed, 
   rides: Ride[]; beds: Bed[]; cars: Wheels[]
   ride: (key: string) => RideLook; bed: (key: string) => BedLook; car: (key: string) => CarLook
 }): (row: number) => ReactNode {
-  const time = useTime()
   const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(start)
   useLayoutEffect(() => {
@@ -55,7 +53,7 @@ export function useTripLine({ trip, width: start, rides, beds, cars, ride, bed, 
   }, [])
   const rows = calendarRows(trip)
   const across = rows[0]!.length
-  const weeks = lineOf(trip, rows, { across, width, time }, rides, beds, cars)
+  const weeks = lineOf(trip, rows, { across, width }, rides, beds, cars)
   const share = (n: number): string => `${(n / across) * 100}%`
   const span = (s: { from: number; to: number }): CSSProperties => ({ left: share(s.from), width: share(s.to - s.from) })
   return (r) => {
@@ -82,7 +80,7 @@ export function useTripLine({ trip, width: start, rides, beds, cars, ride, bed, 
           const long = c.to - c.from
           const words = c.sure ?? { from: c.from, to: c.to }
           const inner = (s: { from: number; to: number }): CSSProperties => ({ left: `${((s.from - c.from) / long) * 100}%`, width: `${((s.to - s.from) / long) * 100}%` })
-          const times = [c.wheels.start, c.wheels.end].flatMap((t) => (t ? [time(t)] : [])).join(' – ')
+          const times = [c.wheels.start, c.wheels.end].flatMap((t) => (t ? [t] : [])).join(' – ')
           // The name matters more than the times, which are under the mouse as well.
           const roomy = ((words.to - words.from) / across) * width > name.length * 8.8 + times.length * 8 + 66
           return (

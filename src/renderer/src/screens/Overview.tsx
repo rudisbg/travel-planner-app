@@ -6,7 +6,7 @@ import { inWeeks, todos, type Entry } from '../../../shared/plan'
 import type { Sleep, Stretch } from '../../../shared/places'
 import { pickedOffer, timingOf, type Part } from '../../../shared/transport'
 import type { Item, Trip } from '../../../shared/types'
-import { coverUrl, useApp, useExchange, useTime } from '../app-context'
+import { coverUrl, useApp, useExchange } from '../app-context'
 import { MapView } from '../map/MapView'
 import { Route } from '../map/marks'
 import { useRoute } from '../map/use-route'
@@ -100,14 +100,13 @@ function ClassicOverview({ trip }: { trip: Trip }) {
 export function Place({ trip, stretch: s, part, home, alone, bare = false, past, open, compare, travel }: {
   trip: Trip; stretch: Stretch; part: Part; home: Part | null; alone: boolean; bare?: boolean; past: boolean; open: (id: string) => void; compare: () => void; travel: (part: Part) => void
 }) {
-  const time = useTime()
   const row = (e: Entry) => {
     const day = (e.part === 'end' ? e.item.endDate : e.item.startDate)!
     const until = e.part === 'start' && e.item.kind === 'car' && e.item.endDate && e.item.endDate !== day ? ` until ${weekday(e.item.endDate)} ${dateNumber(e.item.endDate)}` : ''
     return (
       <Thing key={e.item.id + e.part} icon={iconOf(e.item.kind)}>
         <button className="name" onClick={() => open(e.item.id)}>{e.title}{until}</button>
-        <div className="num">{weekday(day)} {dateNumber(day)}{e.time && `, ${time(e.time)}`} <Status item={e.item} /></div>
+        <div className="num">{weekday(day)} {dateNumber(day)}{e.time && `, ${e.time}`} <Status item={e.item} /></div>
       </Thing>
     )
   }
@@ -128,7 +127,6 @@ export function Place({ trip, stretch: s, part, home, alone, bare = false, past,
 
 /** How you get there, as far as the calendar doesn't tell it: what is missing, not booked yet or needs no booking. */
 function Way({ part, past, onOpen }: { part: Part; past: boolean; onOpen: (part: Part) => void }) {
-  const time = useTime()
   const { state, leg, rental } = part
   if (state === 'gap') {
     if (past) return null
@@ -140,7 +138,7 @@ function Way({ part, past, onOpen }: { part: Part; past: boolean; onOpen: (part:
   if (state === 'picked') return <Thing icon={iconOfWay(part.way)} missing><b>{name}, not booked yet</b><div>{longDay(part.day)}</div><button className="link-button" onClick={() => onOpen(part)}>{rental && !pickedOffer(rental) ? 'Compare cars' : 'Book it'}</button></Thing>
   if (state === 'booked' && part.items[0]!.startDate === part.day) return null
   const { startTime } = timingOf(part)
-  return <Thing icon={iconOfWay(part.way)}><button className="name" onClick={() => onOpen(part)}>{part.to ? `${name}${part.from && ` from ${part.from}`}` : name}</button><div className="num">{weekday(part.day)} {dateNumber(part.day)}{startTime && `, ${time(startTime)}`}</div></Thing>
+  return <Thing icon={iconOfWay(part.way)}><button className="name" onClick={() => onOpen(part)}>{part.to ? `${name}${part.from && ` from ${part.from}`}` : name}</button><div className="num">{weekday(part.day)} {dateNumber(part.day)}{startTime && `, ${startTime}`}</div></Thing>
 }
 
 function Bed({ nights, sleep, past, open, compare }: { nights: number; sleep: Sleep; past: boolean; open: (id: string) => void; compare: () => void }) {

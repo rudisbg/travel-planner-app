@@ -56,10 +56,10 @@ describe('currencies', () => {
   const rates = { day: '2027-06-11', fetched: '2027-06-11T16:00:00.000Z', perEuro: { USD: 1.25, JPY: 160 } }
   const dollars: Exchange = { currency: 'USD', rates }
   it('writes amounts', () => {
-    expect(money(1960, 'EUR')).toBe('€1,960')
-    expect(money(60.625, 'EUR')).toBe('€60.63')
-    expect(money(12.5, 'EUR')).toBe('€12.50')
-    expect(money(12000.4, 'JPY')).toBe('JP¥12,000')
+    expect(money(1960, 'EUR')).toBe('€1\u00a0960')
+    expect(money(60.625, 'EUR')).toBe('€60,63')
+    expect(money(12.5, 'EUR')).toBe('€12,50')
+    expect(money(12000.4, 'JPY')).toBe('JP¥12\u00a0000')
   })
   it('converts through the euro, both ways', () => {
     expect(convert(100, 'EUR', 'USD', rates)).toBe(125)
@@ -100,6 +100,11 @@ describe('dates', () => {
     for (const typed of ['02/06/2027', '2/6/2027', '2.6.2027', ' 02-06-2027 ']) expect(readDay(typed)).toBe('2027-06-02')
     for (const typed of ['', '02/06', '02/06/202', '31/06/2027', '06/13/2027', '2027-13-02']) expect(readDay(typed)).toBeNull()
     expect(readDay('2027-06-02')).toBe('2027-06-02')
+    for (const typed of ['2 june 2027', '2nd Jun 2027', 'june 2, 2027']) expect(readDay(typed), typed).toBe('2027-06-02')
+    // Without a year it is the one within the trip, also over new year.
+    for (const typed of ['2/6', '02.06', '2 june', 'jun 2', '2/6/27', '02/06/']) expect(readDay(typed, ['2027-05-20', '2027-06-10']), typed).toBe('2027-06-02')
+    expect(readDay('2/1', ['2026-12-28', '2027-01-04'])).toBe('2027-01-02')
+    expect(readDay('2', ['2027-05-20', '2027-06-10'])).toBeNull()
   })
   it('writes and reads the other formats from the settings', () => {
     writeDatesAs('12/31/2027')

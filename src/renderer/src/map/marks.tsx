@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { MapMouseEvent } from 'maplibre-gl'
 import { SPOT_COLORS } from '../../../shared/kml'
-import type { Point, RouteStop, SpotType } from '../../../shared/spots'
+import { cornersOf, together, type Point, type RouteStop, type SpotType } from '../../../shared/spots'
 import type { Spot } from '../../../shared/types'
 import { themed } from '../look'
-import { Lines, Mark, useMap, type Line } from './MapView'
+import { Lines, Mark, onMark, useMap, type Line } from './MapView'
 import { withoutNames } from './style'
 import type { MapWay, Passing } from './use-route'
 
@@ -33,8 +34,8 @@ export interface Pinned extends Point { name: string; type: SpotType | ''; kind:
 /** A plan without a category gets a ticket. */
 const PLAIN = 'M2 5.5H14V7.200a1 1 0 0 0 0 1.800V11H2V9a1 1 0 0 0 0-1.800Z M9.500 5.500V11'
 
-export const Pin = ({ spot, picked, onPick, onDrop }: { spot: Pinned; picked: boolean; onPick: () => void; onDrop?: (at: Point) => void }) => (
-  <Mark at={spot} anchor="bottom" front={picked} onDrop={onDrop}>
+const Pin = ({ spot, picked, shift, onPick, onDrop }: { spot: Pinned; picked: boolean; shift?: { x: number; y: number }; onPick: () => void; onDrop?: (at: Point) => void }) => (
+  <Mark at={spot} anchor="bottom" shift={shift} front={picked || shift !== undefined} onDrop={onDrop}>
     <button className="pin" aria-label={[spot.name, spot.kind].filter(Boolean).join(', ')} aria-pressed={picked} onClick={onPick}>
       <svg viewBox="0 0 34 44" width="34" height="44" aria-hidden="true">
         <path d="M17 43C9 32 2 25 2 16.500a15 15 0 0 1 30 0C32 25 25 32 17 43z" fill={paint(spot.type)} stroke="#fff" strokeWidth="2" />
@@ -44,6 +45,57 @@ export const Pin = ({ spot, picked, onPick, onDrop }: { spot: Pinned; picked: bo
     </button>
   </Mark>
 )
+
+/** Pins closer together than this would cover each other. */
+const APART = { x: 28, y: 34 }
+/** From here on zooming in further helps little. */
+const CLOSEST = 17
+
+/**
+ * All pins. The ones that would cover each other are one round sign with their number. A click on it zooms in until they
+ * come apart, and what lies in the same spot is spread out around it. The picked one always has its own pin.
+ */
+export function Pins<T extends Pinned & { id: string }>({ spots, picked, onPick, onDrop }: { spots: T[]; picked: string | null; onPick: (spot: T) => void; onDrop: (spot: T, at: Point) => void }) {
+  const map = useMap()
+  const [, redraw] = useState(0)
+  const [spread, setSpread] = useState<string | null>(null)
+  useEffect(() => {
+    let zoom = map.getZoom()
+    const again = (): void => {
+      if (Math.abs(map.getZoom() - zoom) < 0.01) return
+      zoom = map.getZoom()
+      setSpread(null)
+      redraw((n) => n + 1)
+    }
+    const close = (e: MapMouseEvent): void => { if (!onMark(e.originalEvent)) setSpread(null) }
+    map.on('zoomend', again)
+    map.on('click', close)
+    return () => { map.off('zoomend', again); map.off('click', close) }
+  }, [map])
+  const dots = spots.map((s) => map.project([s.lon, s.lat]))
+  const groups = together(dots, APART).map((g) => ({ key: g.map((i) => spots[i]!.id).join(), all: g.map((i) => spots[i]!), dots: g.map((i) => dots[i]!) }))
+  const pin = (s: T, shift?: { x: number; y: number }): ReactNode => <Pin key={s.id} spot={s} shift={shift} picked={s.id === picked} onPick={() => onPick(s)} onDrop={(at) => onDrop(s, at)} />
+  return <>{groups.map(({ key, all, dots }) => {
+    if (all.length === 1) return pin(all[0]!)
+    const reach = Math.max(38, all.length * 8)
+    if (key === spread) return all.map((s, i) => pin(s, { x: Math.round(reach * Math.sin((2 * Math.PI * i) / all.length)), y: Math.round(-reach * Math.cos((2 * Math.PI * i) / all.length)) }))
+    const chosen = all.find((s) => s.id === picked), rest = all.filter((s) => s !== chosen)
+    const middle = { lat: rest.reduce((n, s) => n + s.lat, 0) / rest.length, lon: rest.reduce((n, s) => n + s.lon, 0) / rest.length }
+    const open = (): void => {
+      // How far apart they are when the map is as close as is useful.
+      const wide = (of: (d: { x: number; y: number }) => number): number => (Math.max(...dots.map(of)) - Math.min(...dots.map(of))) * 2 ** (CLOSEST - map.getZoom())
+      if (wide((d) => d.x) < APART.x && wide((d) => d.y) < APART.y) return setSpread(key)
+      const { clientWidth: w, clientHeight: h } = map.getContainer()
+      const side = Math.min(w, h) * 0.22
+      map.fitBounds(cornersOf(all)!, { padding: { top: side + 40, bottom: side, left: side + (w > 900 ? w * 0.15 : 0), right: side }, maxZoom: CLOSEST, duration: 500 })
+    }
+    return [chosen && pin(chosen), (
+      <Mark key={key} at={middle} anchor="bottom" shift={chosen && { x: 26, y: 0 }}>
+        <button className="pin-group" aria-label={`${rest.length} places close together: ${rest.map((s) => s.name).join(', ')}`} title={rest.map((s) => s.name).join('\n')} onClick={open}>{rest.length}</button>
+      </Mark>
+    )]
+  })}</>
+}
 
 export const Trails = ({ spots }: { spots: Spot[] }) => (
   <Lines id="trails" color={SPOT_COLORS.food} width={3.5} lines={spots.flatMap((s) => (s.trail?.lines ?? []).map((points): Line => ({ points })))} />

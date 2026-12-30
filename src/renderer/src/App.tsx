@@ -5,6 +5,7 @@ import type { Item, ItemFields, Snapshot, Stop, Trip, UpdateState } from '../../
 import { Context, type AppContext, type Place, type Tab, type Toast } from './app-context'
 import { wear } from './look'
 import { Backdrop } from './maplook/Backdrop'
+import { askAgain } from './parts/ask-again'
 import { Bar } from './parts/Bar'
 import { ItemForm } from './parts/ItemForm'
 import { NOTES, PatchNotes } from './parts/PatchNotes'
@@ -80,7 +81,14 @@ export function App() {
   const opened = place.at === 'trip' ? place.id : null
   const unplaced = opened && data ? JSON.stringify([...data.places.filter((p) => p.tripId === opened).map((p) => p.name),
     ...data.items.filter((i) => i.tripId === opened && i.kind !== 'stay' && (i.place || i.endPlace) && !i.pin && (i.lat === null || i.endLat === null)).map((i) => [i.id, i.kind, i.title, i.place, i.endPlace])]) : ''
-  useEffect(() => { if (opened) void window.planner.call('findPlans', opened) }, [opened, unplaced])
+  useEffect(() => {
+    if (!opened) return
+    // Goes on until the search service has answered.
+    return askAgain(async () => {
+      const r = await window.planner.call('findPlans', opened)
+      return r.ok && !r.value ? { ok: false, error: '' } : r
+    }, () => {})
+  }, [opened, unplaced])
 
   const context = useMemo<AppContext | null>(() => data && {
     data, update, act, go: setPlace, say: setToast,

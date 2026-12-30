@@ -181,21 +181,51 @@ export type View = Point & { zoom: number }
 const AROUND = 30_000
 const away = (from: Point[], p: Point): number => Math.min(Infinity, ...from.map((o) => metersBetween(o, p)))
 
+const COUNTRY_NAMES = new Intl.DisplayNames('en', { type: 'region', fallback: 'code' })
+/** Larger cities whose name begins like this, the ones with exactly that name first. These need no internet. */
+function cityHits(query: string, most = 4): FoundPlace[] {
+  const words = simple(query)
+  if (words.length < 3) return []
+  const exact = citiesCalled(words)
+  const more = [...CITIES].flatMap(([name, cities]) => (name.startsWith(words) ? cities : [])).filter((c) => !exact.includes(c))
+  return [...exact, ...(exact.length < most ? more : [])].slice(0, most)
+    .map((c) => ({ name: c.name, detail: COUNTRY_NAMES.of(c.country) ?? c.country, lat: c.lat, lon: c.lon, type: null, kind: null, town: 'city' }))
+}
+/** Something with the same name in about the same spot. */
+const twinOf = (list: FoundPlace[], f: FoundPlace): boolean => list.some((o) => simple(o.name) === simple(f.name) && metersBetween(o, f) < 20_000)
+
 export class Geo {
   private answers = new Map<string, Found[]>()
+  private asking = new Map<string, Promise<Found[]>>()
 
-  constructor(private fetch: Fetch, private follow: (link: string) => Promise<string> = async (link) => link) {}
+  /** "Online" says whether this computer has a network at all, to tell that from a search service that is down. */
+  constructor(private fetch: Fetch, private follow: (link: string) => Promise<string> = async (link) => link, private online = (): boolean => true, private pause = 700) {}
 
-  private async ask(url: string): Promise<Found[]> {
+  private ask(url: string): Promise<Found[]> {
     const kept = this.answers.get(url)
-    if (kept) return kept
+    if (kept) return Promise.resolve(kept)
+    // The same question that is still open is not sent twice.
+    const open = this.asking.get(url) ?? this.askNow(url).finally(() => this.asking.delete(url))
+    this.asking.set(url, open)
+    return open
+  }
+
+  private async askNow(url: string): Promise<Found[]> {
+    // The service is free and sometimes drops a question, so each one gets a second try.
+    const read = async (patience: number): Promise<PhotonAnswer> => {
+      const response = await this.fetch(url, { signal: AbortSignal.timeout(patience) })
+      if (!response.ok) throw new Error('No answer')
+      return await response.json() as PhotonAnswer
+    }
     let answer: PhotonAnswer
     try {
-      const response = await this.fetch(url, { signal: AbortSignal.timeout(10_000) })
-      if (!response.ok) throw new Error('No answer')
-      answer = await response.json() as PhotonAnswer
+      answer = await read(6_000).catch(async () => {
+        if (!this.online()) throw new Error('No internet')
+        await new Promise((done) => setTimeout(done, this.pause))
+        return read(8_000)
+      })
     } catch {
-      throw new UserError('The place search did not answer. Check the internet connection, or click the spot on the map instead.')
+      throw new UserError(this.online() ? 'The place search is not answering right now. The app keeps trying by itself.' : 'There is no internet, so places can’t be found by name. The app tries again once it is back.')
     }
     const found = (answer.features ?? []).flatMap(({ geometry, properties: p }): Found[] => {
       const [lon, lat] = geometry.coordinates
@@ -228,26 +258,39 @@ export class Geo {
    * and then everything else in the order of the search service.
    */
   async search(query: string, near: Point[] = [], view: View | null = null): Promise<FoundPlace[]> {
-    // One question can lean towards one spot, so there is one for each part of the trip, up to four.
-    const spots: Point[] = []
+    const words = wordsOf(query)
+    const named = (f: FoundPlace): number => words.filter((w) => wordsOf(`${f.name} ${f.detail}`).some((n) => n.startsWith(w))).length / Math.max(1, words.length)
+    const cities = cityHits(query)
+    // One question can lean towards one spot. Two are mostly enough, because the search service allows few of them.
+    const spots: Point[] = view ? [view] : []
     for (const p of near) if (spots.length < 4 && away(spots, p) > AROUND) spots.push(p)
-    const answers = await Promise.allSettled([...(view ? [this.look(query, view)] : []), ...spots.map((p) => this.look(query, p)), this.look(query, null)])
-    if (answers.every((a) => a.status === 'rejected')) throw answers[0]!.reason
-    const all: Found[] = []
-    // The first of each answer, then the second of each, so no part of the trip is left out.
+    const answers = await Promise.allSettled([...(spots[0] ? [this.look(query, spots[0])] : []), this.look(query, null)])
+    // How much of the map is in view, roughly.
+    const reach = view ? 45_000_000 / 2 ** view.zoom : 0
     const lists = answers.flatMap((a) => (a.status === 'fulfilled' ? [a.value] : []))
+    // The other parts of the trip are only asked about, one by one, while nothing with that name is close to any of it.
+    const close = (): boolean => cities.some((c) => simple(c.name) === words.join(' ')) || lists.flat().some((f) => named(f) === 1 && ((view && metersBetween(view, f) < reach) || away(near, f) < AROUND))
+    for (const p of spots.slice(1)) {
+      if (!lists.length || close()) break
+      const more = await this.look(query, p).catch(() => null)
+      if (!more) break
+      lists.push(more)
+    }
+    if (!lists.length) {
+      if (cities.length) return cities
+      throw (answers[0] as PromiseRejectedResult).reason
+    }
+    const all: FoundPlace[] = []
+    // The first of each answer, then the second of each, so no part of the trip is left out.
     for (let i = 0; i < 10; i++) for (const list of lists) {
       const f = list[i]
       if (f && !all.some((o) => simple(o.name) === simple(f.name) && metersBetween(o, f) < 150)) all.push(f)
     }
-    const words = wordsOf(query)
-    // How much of the map is in view, roughly.
-    const reach = view ? 45_000_000 / 2 ** view.zoom : 0
-    const rank = (f: Found): number => {
-      const named = words.filter((w) => wordsOf(`${f.name} ${f.detail}`).some((n) => n.startsWith(w))).length / Math.max(1, words.length)
+    all.push(...cities.filter((c) => !twinOf(all, c)))
+    const rank = (f: FoundPlace): number => {
       const where = view && metersBetween(view, f) < reach ? 3 : away(near, f) < AROUND ? 2 : away(near, f) < AROUND * 5 ? 1 : 0
       // Something next door with another name isn't what was meant.
-      return (named === 1 ? 10 : named >= 0.6 ? 4 : 0) + where
+      return (named(f) === 1 ? 10 : named(f) >= 0.6 ? 4 : 0) + where
     }
     return all.map((f, i) => ({ f, i, r: rank(f) })).sort((a, b) => b.r - a.r || a.i - b.i).slice(0, 12).map(({ f }) => plainFound(f))
   }
@@ -302,11 +345,21 @@ export class Geo {
 
   /** Suggestions for where to stay while somebody is typing: towns first, and anything else only when there are few. */
   async suggestTowns(query: string, near: Point | null = null): Promise<FoundPlace[]> {
+    const cities = cityHits(query)
+    // A city that the app knows itself is the answer, unless the trip is on the other side of the world.
+    if (cities.some((c) => citiesCalled(simple(query)).some((o) => o.lat === c.lat && o.lon === c.lon) && (!near || metersBetween(near, c) < 1_500_000))) return cities
+    let answer: Found[]
+    try {
+      answer = await this.look(query, near, 'towns')
+    } catch (error) {
+      if (cities.length) return cities
+      throw error
+    }
     // The middle of a municipality is often in the mountains, far from the town it is named after.
-    const towns = (await this.look(query, near, 'towns')).filter((f, _, all) => f.town !== 'municipality' || !all.some((o) => o !== f && o.town !== 'municipality' && simple(o.name) === simple(f.name) && metersBetween(o, f) < 30_000))
-    const more = towns.length < 3 ? (await this.look(query, near)).filter((f) => !towns.some((t) => simple(t.name) === simple(f.name) && metersBetween(t, f) < 20_000)) : []
+    const towns = answer.filter((f, _, all) => f.town !== 'municipality' || !all.some((o) => o !== f && o.town !== 'municipality' && simple(o.name) === simple(f.name) && metersBetween(o, f) < 30_000))
+    const more = towns.length + cities.length < 3 ? (await this.look(query, near).catch(() => [])).filter((f) => !towns.some((t) => simple(t.name) === simple(f.name) && metersBetween(t, f) < 20_000)) : []
     const seen = new Set<string>()
-    return [...towns, ...more].filter((f) => {
+    return [...towns, ...cities.filter((c) => !twinOf(towns, c)), ...more].filter((f) => {
       const line = [f.name, f.town, f.detail].join()
       return !seen.has(line) && seen.add(line)
     }).slice(0, 6).map(plainFound)
@@ -314,7 +367,9 @@ export class Geo {
 
   /** Suggestions for where a flight, train or bus leaves or arrives: towns first, then stations and airports. */
   async suggestStops(query: string, near: Point | null = null): Promise<FoundPlace[]> {
-    const [towns, stops] = await Promise.all([this.suggestTowns(query, near), this.look(query, near, 'stops')])
+    const [lives, halts] = await Promise.allSettled([this.suggestTowns(query, near), this.look(query, near, 'stops')])
+    if (lives.status === 'rejected' && halts.status === 'rejected') throw lives.reason
+    const towns = lives.status === 'fulfilled' ? lives.value : [], stops = halts.status === 'fulfilled' ? halts.value : []
     const label = (f: Found): string => (f.key === 'aeroway' ? 'Airport' : f.value === 'ferry_terminal' ? 'Ferry terminal' : f.key === 'railway' ? 'Station' : /bus/.test(f.value) ? 'Bus stop' : 'Stop')
     const real = stops.filter((f, i) => STOPS.some(([key, value]) => key === f.key && value.test(f.value)) && stops.findIndex((o) => simple(o.name) === simple(f.name) && metersBetween(o, f) < 1_500) === i)
       .map((f) => ({ ...plainFound(f), type: null, kind: label(f) }))

@@ -7,12 +7,13 @@ import { parseQuickAdd } from '../../../shared/quickadd'
 import { partTitle, wayOf } from '../../../shared/transport'
 import { KIND_LABEL, TRAVEL_KINDS, type Item, type Trip } from '../../../shared/types'
 import { minutesUnderway, spell, sureZones, zonesOf } from '../../../shared/where'
-import { useApp, useExchange, useTime } from '../app-context'
+import { useApp, useExchange } from '../app-context'
 import { Choices } from '../parts/controls'
 import { costLines } from '../parts/cost-text'
 import { iconOfWay } from '../parts/Icon'
 import { TripDays, useTripLine } from '../parts/TripLine'
 import { useArrange } from '../parts/use-arrange'
+import { useOnce } from '../parts/use-once'
 import { aroundTrip } from '../map/use-route'
 import { WeekSheet } from '../maplook/WeekSheet'
 import { useOnMap } from '../parts/Side'
@@ -21,7 +22,6 @@ type Show = 'all' | 'booked' | 'planned'
 
 export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) {
   const { data, editItem, go } = useApp()
-  const time = useTime()
   const [show, setShow] = useState<Show>('all')
   const [picked, setPicked] = useState(openItem)
   const [exporting, setExporting] = useState(false)
@@ -43,11 +43,11 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   const onMap = useOnMap()
   const onDay = (day: string): Entry[] => entriesOn(shown, day).filter(({ item }) => onMap || (item.kind !== 'car' && !TRAVEL_KINDS.includes(item.kind)))
   const arrange = useArrange(trip, items, onDay)
-  const when = ({ item, part, time: at }: Entry): string => (!at ? 'Any time' : part === 'start' && item.endTime && (!item.endDate || item.endDate === item.startDate) ? `${time(at)} – ${time(item.endTime)}` : time(at))
+  const when = ({ item, part, time: at }: Entry): string => (!at ? 'Any time' : part === 'start' && item.endTime && (!item.endDate || item.endDate === item.startDate) ? `${at} – ${item.endTime}` : at)
   const dated = shown.filter((i) => i.startDate && (i.endDate ?? i.startDate) >= trip.startDate && i.startDate <= trip.endDate)
   const nights = nightBlocks(trip, shown).filter((b) => b.stay || show === 'all')
   const itemOf = (id: string): Item => dated.find((i) => i.id === id)!
-  const about = (i: Item): string => [i.title, [i.startTime, i.endTime].flatMap((t) => (t ? [time(t)] : [])).join(' – ')].filter(Boolean).join(', ')
+  const about = (i: Item): string => [i.title, [i.startTime, i.endTime].filter(Boolean).join(' – ')].filter(Boolean).join(', ')
   const line = useTripLine({
     trip, width: 1180,
     rides: dated.filter((i) => TRAVEL_KINDS.includes(i.kind)).map((i) => ({ key: i.id, day: i.startDate!, start: i.startTime, endDay: i.endDate ?? i.startDate!, end: i.endTime, from: i.place, to: i.endPlace, name: 'Any time' })),
@@ -134,12 +134,11 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
 
 function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void }) {
   const { act, data: { settings: { currency, dateFormat } } } = useApp()
-  const time = useTime()
   const [text, setText] = useState('')
   const [said, setSaid] = useState('')
   const read = useMemo(() => parseQuickAdd(text, trip, currency), [text, trip, currency, dateFormat])
 
-  const add = async (): Promise<void> => {
+  const add = useOnce(async (): Promise<void> => {
     if (!read || read.problem) return
     const { problem: _, hint: __, ...fields } = read
     const done = await act('addItem', trip.id, fields)
@@ -147,16 +146,17 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
     setText('')
     setSaid(`${read.title} added on ${longDay(read.startDate!)}.`)
     onAdded(done.value)
-  }
+  // The sentence is gone once it is added, so the next one can come at once.
+  }, 0)
 
   const guess = read?.title ? categoryOf(read) : null
   const chips: [string, string][] = !read ? [] : ([
     read.title && ['Kind', KIND_LABEL[read.kind]],
     read.title && ['Title', read.title],
     read.startDate && [read.endDate ? 'From' : 'Day', longDay(read.startDate)],
-    read.startTime && ['Time', time(read.startTime)],
+    read.startTime && ['Time', read.startTime],
     read.endDate && ['To', longDay(read.endDate)],
-    read.endTime && ['Until', time(read.endTime)],
+    read.endTime && ['Until', read.endTime],
     (read.place || read.endPlace) && ['Place', [read.place, read.endPlace].filter(Boolean).join(' to ')],
     guess && !(guess.type === 'food' && read.kind === 'food' && guess.kind === 'Restaurant') && ['Category', categoryLine(guess.type, guess.kind)],
     read.price !== null && ['Price', money(read.price, read.currency) + (trip.people > 1 ? ' per person' : '')],
@@ -165,7 +165,7 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
 
   return (
     <section className="card quick">
-      <form onSubmit={(e) => { e.preventDefault(); void add() }}>
+      <form onSubmit={(e) => { e.preventDefault(); add() }}>
         <label htmlFor="quick">Add something in one sentence</label>
         <div className="row">
           <input id="quick" value={text} autoComplete="off" spellCheck={false} placeholder="What, day, time and price" onChange={(e) => { setText(e.target.value); setSaid('') }} />
@@ -182,9 +182,8 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
 
 function Details({ trip, item }: { trip: Trip; item: Item }) {
   const { act, data, editItem, removeItem, say } = useApp()
-  const time = useTime()
   const cost = costLines(item, trip.people, useExchange())
-  const when = (day: string | null, at: string | null): string => [day && longDay(day), at && time(at)].filter(Boolean).join(', ')
+  const when = (day: string | null, at: string | null): string => [day && longDay(day), at].filter(Boolean).join(', ')
   const end = when(item.endDate === item.startDate ? null : item.endDate, item.endTime)
   const travels = TRAVEL_KINDS.includes(item.kind)
   const places = data.places.filter((p) => p.tripId === trip.id)
@@ -223,7 +222,7 @@ function Details({ trip, item }: { trip: Trip; item: Item }) {
           {item.tickets.map((t) => (
             <div className="ticket" key={t.id}>
               <button className="link-button" onClick={() => void act('openTicket', t.id)}>{t.name}</button>
-              <button className="link-button" style={{ fontWeight: 500 }} aria-label={`Detach ${t.name}`} onClick={() => void act('removeTicket', t.id)}>Detach</button>
+              <button className="link-button" style={{ fontWeight: 500 }} aria-label={`Detach ${t.name}`} onClick={() => void act('removeTicket', t.id).then((done) => done && say({ text: `${t.name} detached.`, undo: () => void act('restoreTicket', t.id) }))}>Detach</button>
             </div>
           ))}
           <button className="link-button" onClick={() => void attach()}>{item.tickets.length ? 'Attach another file' : 'Attach a file'}</button>

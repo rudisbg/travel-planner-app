@@ -3,6 +3,7 @@ import { googleLinkIn } from '../../../shared/google-link'
 import { simple } from '../../../shared/names'
 import type { Point } from '../../../shared/spots'
 import type { FoundPlace, Result, Spot } from '../../../shared/types'
+import { askAgain } from './ask-again'
 
 /** What tells places with the same name apart, such as "town, Slovenia". */
 export const aboutPlace = (f: FoundPlace): string => [f.town ?? f.kind?.toLowerCase(), f.detail].filter(Boolean).join(', ')
@@ -56,10 +57,10 @@ export function PlaceField({ id, value, near = null, several = false, placeholde
     }
     if (words.length < 3) { setOnline([]); return }
     // Waits until the person stops typing, so the free search service isn't asked for every letter.
-    const timer = setTimeout(() => void (ask.current ? ask.current(words) : window.planner.call('suggestTowns', words, lat === undefined || lon === undefined ? null : { lat, lon })).then((r) => {
-      if (!old) setOnline(r.ok ? r.value : [])
-    }), 300)
-    return () => { old = true; clearTimeout(timer) }
+    return askAgain(() => (ask.current ? ask.current(words) : window.planner.call('suggestTowns', words, lat === undefined || lon === undefined ? null : { lat, lon })), (r) => {
+      setOnline(r.ok ? r.value : [])
+      setError(r.ok ? '' : `${r.error} You can also just type the place.`)
+    }, 300)
   }, [typed, words, link, lat, lon])
 
   const mine = typed === null || link || !words ? [] : known.filter((k) => (' ' + simple(k.name)).includes(' ' + simple(words))).slice(0, 4)

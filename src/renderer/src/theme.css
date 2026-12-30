@@ -86,14 +86,14 @@
 
 [data-look='classic'][data-colour='night'] {
   color-scheme: dark;
-  --ground: #131b24; --on-ground: #f0f2ea; --on-ground-soft: #b4c0c4; --on-ground-link: #cfe0b4; --bar: #24394a; --main: #a9c88a;
-  --main-text: #14200c; --plain: #334756; --plain-text: #eaf1e4; --card: #1f2b37; --card-line: #3a4a58; --edge: 2px solid #4a6072; --text: #f0f2ea;
-  --text-soft: #b3bfc4; --link: #bcd99c; --icon: #a9c88a; --booked: #bcd99c; --booked-fill: #a9c88a; --booked-text: #14200c; --picked-fill: #46644a;
-  --chosen: #2a3a48; --line: #34505c; --line-text: #eef4ea; --leaf: #30424f; --leaf-text: #e6eee0; --missing: #4b3a1e; --missing-icon: #ffc66b;
+  --ground: #131b24; --on-ground: #eff3f5; --on-ground-soft: #b4c0c4; --on-ground-link: #c5def6; --bar: #24394a; --main: #a9cdf0;
+  --main-text: #10202e; --plain: #334756; --plain-text: #eef3f6; --card: #1f2b37; --card-line: #3a4a58; --edge: 2px solid #4a6072; --text: #eff3f5;
+  --text-soft: #b3bfc4; --link: #b9d8f5; --icon: #a9cdf0; --booked: #b9d8f5; --booked-fill: #a9cdf0; --booked-text: #10202e; --picked-fill: #44617b;
+  --chosen: #2a3a48; --line: #35506a; --line-text: #eef3f6; --leaf: #30424f; --leaf-text: #e6eef4; --missing: #4b3a1e; --missing-icon: #ffc66b;
   --missing-link: #ffd796; --warn: #ffaa90; --field: #17212b; --field-line: #5d7486; --land: #24323a; --water: #15384d; --route: #ffe08a;
   --map-land: #24323a; --map-town: #2d3b43; --map-wood: #263b38; --map-sand: #3a3d38; --map-ice: #42515a; --map-water: #15384d; --map-shore: #2f6480;
   --map-heights: #33444b; --map-border: #80929b; --map-road: #485963; --map-road-edge: #3d4e58; --map-main: #66603f; --map-main-edge: #4b4836;
-  --map-path: #d99a6a; --map-rail: #61737d; --map-building: #364650; --map-ink: #f0f2ea; --map-soft: #b3bfc4; --map-sea: #8cc4dd; --map-halo: #24323a;
+  --map-path: #d99a6a; --map-rail: #61737d; --map-building: #364650; --map-ink: #eff3f5; --map-soft: #b3bfc4; --map-sea: #8cc4dd; --map-halo: #24323a;
   --toast: #3a444f; --star: #ffd27a; --on-route: #2a1c00;
 }
 
@@ -281,8 +281,8 @@
 
 :root[data-look='classic'][data-colour='night'][data-contrast='strong'] {
   --ground: #0a0e12; --card: #11181e; --card-line: #89929b; --edge: 2px solid #9ba8b1; --text: #ffffff; --text-soft: #d9dfe2; --on-ground: #ffffff;
-  --on-ground-soft: #dae0e2; --on-ground-link: #ffffff; --main: #c7dbb3; --main-text: #000000; --plain-text: #ffffff; --link: #d7e8c4;
-  --booked: #d7e8c4; --booked-fill: #c7dbb3; --booked-text: #000000; --missing-link: #ffe7c0; --field: #0c1016; --field-line: #aebac2;
+  --on-ground-soft: #dae0e2; --on-ground-link: #ffffff; --main: #c7def5; --main-text: #000000; --plain-text: #ffffff; --link: #d6e8fa;
+  --booked: #d6e8fa; --booked-fill: #c7def5; --booked-text: #000000; --missing-link: #ffe7c0; --field: #0c1016; --field-line: #aebac2;
 }
 
 :root[data-look='classic'][data-colour='campfire'][data-contrast='strong'] {

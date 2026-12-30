@@ -112,7 +112,7 @@ export function Stays({ trip }: { trip: Trip }) {
       )}
 
       <div className="row">
-        {next && <button className="main-button" onClick={() => void act('addStop', plan.id, { place: '', lodging: 'room', ...next })}>{stops.length || booked.length ? 'Add the next stay' : 'Add your first stay'}</button>}
+        {next && <button className="main-button" onClick={(e) => { if (e.detail < 2) void act('addStop', plan.id, { place: '', lodging: 'room', ...next }) }}>{stops.length || booked.length ? 'Add the next stay' : 'Add your first stay'}</button>}
         {!plan.fresh && <button className="plain-button push" onClick={() => editStay(trip, null, null)}>Add a stay you already booked</button>}
       </div>
     </div>

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Geo, knownZone } from '../../src/main/geo'
 import { fetchRates, ratesAreOld } from '../../src/main/rates'
+import { openAt } from '../../src/main/window-place'
 import { toMapFile } from '../../src/shared/kml'
 import { stretches } from '../../src/shared/places'
-import { distance, height, makeTrail, metersBetween, nearest, routeOf } from '../../src/shared/spots'
+import { distance, height, makeTrail, metersBetween, nearest, routeOf, together } from '../../src/shared/spots'
 import type { Spot } from '../../src/shared/types'
 import { item, trip } from './shared.test'
 
@@ -20,11 +21,11 @@ describe('measuring', () => {
   })
   it('writes them in the chosen unit', () => {
     expect(distance(847, 'km')).toBe('850 m')
-    expect(distance(4210, 'km')).toBe('4.2 km')
+    expect(distance(4210, 'km')).toBe('4,2 km')
     expect(distance(26_600, 'km')).toBe('27 km')
     expect(distance(1609.344, 'miles')).toBe('1 mile')
     expect(distance(8046.72, 'miles')).toBe('5 miles')
-    expect(height(1000, 'miles')).toBe('3,281 ft')
+    expect(height(1000, 'miles')).toBe('3\u00a0281 ft')
   })
   it('measures a trail and its climb without counting small jumps', () => {
     const up = [500, 502, 499, 540, 530, 560]
@@ -59,7 +60,7 @@ describe('the route', () => {
     expect(file).toContain('<name>Fish &amp; chips &lt;best&gt;</name>')
     expect(file).toContain('<coordinates>14.100000,46.400000,0</coordinates>')
     expect(file).toContain('14.000000,46.000000,0 14.100000,46.100000,0')
-    expect(file).toContain('Trail: 4.2 km, 300 m up')
+    expect(file).toContain('Trail: 4,2 km, 300 m up')
     expect(file.match(/<Placemark>/g)).toHaveLength(3)
     expect(file).toContain('<name>Boat trip</name>')
     expect(file).not.toContain('Guesthouse')
@@ -119,7 +120,7 @@ describe('finding places', () => {
     expect(found.map((f) => [f.name, f.town, f.detail])).toEqual([['Bled', 'town', 'Slovenia'], ['Bledlow', 'village', 'Slovenia']])
   })
   it('explains when the search can not be reached', async () => {
-    await expect(new Geo(async () => { throw new Error('offline') }).search('Bled')).rejects.toThrow('Check the internet connection')
+    await expect(new Geo(async () => { throw new Error('offline') }).search('Bled')).rejects.toThrow('is not answering')
   })
 })
 
@@ -139,5 +140,58 @@ describe('exchange rates', () => {
   it('refuses an answer without rates', async () => {
     await expect(fetchRates(answers([]))).rejects.toThrow('empty')
     await expect(fetchRates(answers([], false))).rejects.toThrow('500')
+  })
+})
+
+describe('a search service that is not always there', () => {
+  const BLED_TOWN = { ok: true, json: async () => ({ features: [{ geometry: { coordinates: [14.114, 46.369] }, properties: { name: 'Bled', country: 'Slovenia', osm_key: 'place', osm_value: 'town' } }] }) }
+  const make = (fetch: (url: string) => Promise<typeof BLED_TOWN>, online = true): Geo => new Geo(fetch, undefined, () => online, 0)
+  it('asks a second time before it gives up', async () => {
+    const fetch = vi.fn(async (_: string) => BLED_TOWN).mockRejectedValueOnce(new Error('reset'))
+    expect((await make(fetch).search('Bled'))[0]).toMatchObject({ name: 'Bled' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+  it('only blames the internet when there is none', async () => {
+    const down = async (): Promise<never> => { throw new Error('reset') }
+    await expect(make(down).search('Bled')).rejects.toThrow('is not answering right now')
+    await expect(make(down, false).search('Bled')).rejects.toThrow('There is no internet')
+  })
+  it('still knows larger cities while the service is down', async () => {
+    const down = async (): Promise<never> => { throw new Error('reset') }
+    expect((await make(down).search('Lisbon'))[0]).toMatchObject({ name: 'Lisbon', detail: 'Portugal' })
+    expect((await make(down).suggestTowns('Lisb'))[0]).toMatchObject({ name: 'Lisbon' })
+    expect((await make(down).suggestStops('Porto'))[0]).toMatchObject({ name: 'Porto', detail: 'Portugal' })
+  })
+  it('knows a city without asking anybody', async () => {
+    const fetch = vi.fn(async (_: string) => BLED_TOWN)
+    expect((await make(fetch).suggestTowns('Vienna', BLED))[0]).toMatchObject({ name: 'Vienna', town: 'city' })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+  it('asks little: two questions for a place close by, and the same one only once', async () => {
+    const fetch = vi.fn(async (_: string) => BLED_TOWN)
+    const geo = make(fetch)
+    const trip = [BLED, { lat: 48.2, lon: 16.4 }, { lat: 41.4, lon: 2.2 }]
+    await Promise.all([geo.search('Bled', trip), geo.search('Bled', trip)])
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('pins that would cover each other', () => {
+  it('go together, and the others stay apart', () => {
+    expect(together([{ x: 0, y: 0 }, { x: 10, y: 8 }, { x: 200, y: 0 }], { x: 28, y: 34 })).toEqual([[0, 1], [2]])
+    expect(together([], { x: 28, y: 34 })).toEqual([])
+  })
+})
+
+describe('where the window opens', () => {
+  const screen = { x: 0, y: 0, width: 1920, height: 1040 }
+  it('opens where it was', () => {
+    expect(openAt({ x: 300, y: 60, width: 1300, height: 900, full: false }, [screen])).toEqual({ x: 300, y: 60, width: 1300, height: 900 })
+    expect(openAt(null, [screen])).toEqual({ width: 1320, height: 900 })
+  })
+  it('comes back when its screen is gone, and never opens larger than the screen', () => {
+    expect(openAt({ x: 2500, y: 60, width: 1300, height: 900, full: false }, [screen])).toEqual({ width: 1300, height: 900 })
+    expect(openAt({ x: 1500, y: 500, width: 1300, height: 900, full: false }, [screen])).toEqual({ x: 620, y: 140, width: 1300, height: 900 })
+    expect(openAt({ x: 0, y: 0, width: 2500, height: 1400, full: true }, [{ x: 0, y: 0, width: 1280, height: 680 }])).toEqual({ x: 0, y: 0, width: 1280, height: 680 })
   })
 })

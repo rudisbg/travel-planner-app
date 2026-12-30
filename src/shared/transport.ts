@@ -1,6 +1,7 @@
 import { addDays, dayRange, daysBetween } from './dates'
 import { inCurrency, roundMoney, type Exchange } from './money'
 import { personCost } from './costs'
+import { sameTown, simple } from './names'
 import type { Stretch } from './places'
 import { sameName as same } from './spots'
 import { TRAVEL_KINDS, type Item, type ItemFields, type Kind, type Trip } from './types'
@@ -163,8 +164,21 @@ export function partsOf(trip: Trip, list: Stretch[], items: Item[], transport: T
   ]
   const free = transport.legs.filter((l) => slots.some((s) => same(l.from, s.from) && same(l.to, s.to)))
   const made = new Set([...free, ...transport.rentals.filter((r) => free.some((l) => l.rentalId === r.id))].map((x) => x.itemId))
+  // What the calendar holds on the day that the trip moves on.
+  const onDay = slots.map((slot) => {
+    const entries = slot.index < list.length ? list[slot.index]!.arrive : last.things.filter((e) => e.part === 'start' && e.item.startDate! >= last.to)
+    return [...new Set(entries.map((e) => e.item))].filter((i) => TRAVEL_KINDS.includes(i.kind))
+  })
+  // A train can also go a day before or after the bed changes. Then its towns say which part it is for.
+  const here = (name: string): boolean => list.some((s) => sameTown(s.name, name))
+  for (const item of items.filter((i) => TRAVEL_KINDS.includes(i.kind) && i.startDate && !made.has(i.id) && !onDay.some((l) => l.includes(i)))) {
+    const fits = slots.filter((s, i) => !onDay[i]!.length && Math.abs(daysBetween(item.startDate!, s.day)) <= 3 && (s.from && s.to ? sameTown(item.place, s.from) && sameTown(item.endPlace, s.to)
+      : s.to ? sameTown(item.endPlace, s.to) && !here(item.place) && item.startDate! <= s.day : sameTown(item.place, s.from) && Boolean(simple(item.endPlace)) && !here(item.endPlace)))
+    const slot = fits.sort((a, b) => Math.abs(daysBetween(item.startDate!, a.day)) - Math.abs(daysBetween(item.startDate!, b.day)))[0]
+    if (slot) onDay[slots.indexOf(slot)]!.push(item)
+  }
   const count = new Map<string, number>()
-  return slots.map((slot): Part => {
+  return slots.map((slot, at): Part => {
     // A trip can take the same way twice. The one closest in time is meant.
     const leg = free.filter((l) => same(l.from, slot.from) && same(l.to, slot.to)).sort((a, b) => Math.abs(daysBetween(a.day, slot.day)) - Math.abs(daysBetween(b.day, slot.day)))[0] ?? null
     if (leg) free.splice(free.indexOf(leg), 1)
@@ -174,8 +188,7 @@ export function partsOf(trip: Trip, list: Stretch[], items: Item[], transport: T
 
     const rental = leg?.way === 'car' ? transport.rentals.find((r) => r.id === leg.rentalId) ?? null : null
     const own = live(rental ? rental.itemId : leg?.itemId ?? null)
-    const entries = slot.index < list.length ? list[slot.index]!.arrive : last.things.filter((e) => e.part === 'start' && e.item.startDate! >= last.to)
-    const all = [...new Set(entries.map((e) => e.item))].filter((i) => TRAVEL_KINDS.includes(i.kind) && (i === own || !made.has(i.id)))
+    const all = onDay[at]!.filter((i) => i === own || !made.has(i.id))
     // A change of train is an entry of its own, next to the one that was booked for this part.
     if (leg && own?.booked) return { ...base, rental, items: all.includes(own) ? all : [own], way: leg.way, state: 'booked' }
     // The calendar can hold a way of its own that was added there.
@@ -183,12 +196,18 @@ export function partsOf(trip: Trip, list: Stretch[], items: Item[], transport: T
     const car = items.find((i) => i.kind === 'car' && !made.has(i.id) && i.startDate && i.startDate <= slot.day && slot.day <= (i.endDate ?? i.startDate) && slot.from && slot.to)
     const known = there.length ? there : car ? [car] : []
     const booked = known.length > 0 && known.every((i) => i.booked)
-    if (known.length && (booked || !leg)) return { ...base, items: known, way: wayOf(known[0]!.kind), state: booked ? 'booked' : 'picked' }
+    if (known.length && (booked || !leg)) return { ...base, items: known, way: wayOf(known[0]!.kind), state: booked ? 'booked' : known.every((i) => i.booked || i.kind === 'drive') ? 'sorted' : 'picked' }
     if (leg) return { ...base, rental, items: own ? [own] : [], way: leg.way, state: leg.way === 'car' || leg.needs ? 'picked' : 'sorted' }
     // People walk to a mountain hut.
     const walked = slot.index > 0 && slot.index < list.length && list[slot.index]!.noWayFrom === null
     return { ...base, way: walked ? 'walk' : null, state: walked ? 'sorted' : 'gap' }
   })
+}
+
+/** What the calendar holds that takes people further without belonging to a part, such as a train on a day out. */
+export function otherTravel(items: Item[], parts: Part[]): Item[] {
+  const told = new Set(parts.flatMap((p) => p.items))
+  return items.filter((i) => (i.kind === 'car' || TRAVEL_KINDS.includes(i.kind)) && i.startDate && !told.has(i)).sort((a, b) => a.startDate!.localeCompare(b.startDate!) || (a.startTime ?? '').localeCompare(b.startTime ?? ''))
 }
 
 /** "Train", or what somebody called it. */
@@ -307,20 +326,21 @@ export function extrasOf(trip: Trip, list: Stretch[], parts: Part[], transport: 
 /** What one person pays for a part, in the currency it was entered in. */
 export const legCost = (leg: Leg, people: number): number | null => (leg.price === null ? null : leg.basis === 'total' ? leg.price / people : leg.price)
 
-/** Everything that is picked, booked or not, for one person. */
-export function transportCost(trip: Trip, list: Stretch[], parts: Part[], transport: Transport, ex: Exchange): { perPerson: number; total: number; unknown: number } {
+/** Everything that is picked, booked or not, for one person. Also what belongs to no part. */
+export function transportCost(trip: Trip, list: Stretch[], parts: Part[], transport: Transport, ex: Exchange, other: Item[] = []): { perPerson: number; total: number; unknown: number } {
   const all: Extra[] = []
   const seen = new Set<string>()
-  for (const part of parts) {
-    if (part.state === 'booked' || !part.leg) {
-      for (const i of part.items) {
-        if (seen.has(i.id)) continue
-        seen.add(i.id)
-        const cost = personCost(i, trip.people)
-        if (cost) all.push({ perPerson: cost.amount, currency: cost.currency })
-      }
-      continue
+  const count = (items: Item[]): void => {
+    for (const i of items) {
+      if (seen.has(i.id)) continue
+      seen.add(i.id)
+      const cost = personCost(i, trip.people)
+      if (cost) all.push({ perPerson: cost.amount, currency: cost.currency })
     }
+  }
+  count(other)
+  for (const part of parts) {
+    if (part.state === 'booked' || !part.leg) { count(part.items); continue }
     if (part.rental) {
       const offer = pickedOffer(part.rental), span = rentalSpan(part.rental, parts)
       if (seen.has(part.rental.id) || !offer || !span) continue

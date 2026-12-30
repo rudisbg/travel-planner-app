@@ -83,7 +83,8 @@ button:disabled { cursor: default; opacity: .55; }
 .welcome h2 { font-size: 28px; }
 
 /* overview */
-.overview { display: flex; flex-direction: column; gap: 16px; min-height: calc(100vh - 60px); padding-bottom: 24px; }
+.app:not(.map-look):has(> .overview) { display: flex; flex-direction: column; }
+.overview { display: flex; flex-direction: column; gap: 16px; flex: 1 0 auto; padding-bottom: 24px; }
 .top { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; height: 248px; }
 .top.low { height: 192px; }
 .cover, .route { position: relative; overflow: hidden; border-radius: var(--round); border: var(--edge); }
@@ -134,7 +135,9 @@ button:disabled { cursor: default; opacity: .55; }
 .lines > li:first-child { margin-top: 10px; }
 
 /* map */
-.map-page { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; height: calc(100vh - 60px); min-height: 620px; padding-bottom: 24px; }
+/* The map and its list fill what the bar on top leaves of the window, however many lines that bar has. */
+.app:not(.map-look):has(> .map-page) { height: 100%; display: flex; flex-direction: column; }
+.map-page { display: grid; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 16px; flex: 1 1 0; min-height: 380px; padding-bottom: 24px; }
 .spots { padding: 16px 0 0; display: flex; flex-direction: column; overflow: hidden; }
 .spots header { padding: 0 18px 12px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--card-line); }
 .spots header .choices { align-items: center; }
@@ -153,7 +156,7 @@ button:disabled { cursor: default; opacity: .55; }
 .spots .find { width: 100%; min-height: 44px; padding: 8px 12px; border: var(--field-edge) solid var(--field-line); border-radius: var(--button-round); background: var(--field); }
 .lost { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 4px 8px; }
 .map-box { position: relative; overflow: hidden; border: var(--edge); border-radius: var(--round); background: var(--land); color: var(--text); }
-.map-box > .map-canvas { position: absolute; inset: 0; font: inherit; }
+.map-box > .map-canvas { position: absolute; inset: 0; font: inherit; isolation: isolate; }
 .map-canvas .maplibregl-ctrl-attrib, .map-canvas .maplibregl-ctrl-scale { font-size: 12px; background-color: color-mix(in srgb, var(--card) 85%, transparent); color: var(--text); }
 .map-canvas .maplibregl-ctrl-attrib.maplibregl-compact { background-color: var(--card); color: var(--text); }
 .map-canvas .maplibregl-ctrl-attrib a { color: var(--link); }
@@ -174,6 +177,8 @@ button:disabled { cursor: default; opacity: .55; }
 .pin:not(:hover, :focus-visible, [aria-pressed='true']) span { display: none; }
 .pin[aria-pressed='true'] svg { scale: 1.2; transform-origin: 50% 100%; }
 .mark:hover { z-index: 4; }
+.pin-group { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: var(--booked-fill); color: var(--booked-text); font-size: 17px; font-weight: 800; box-shadow: 0 2px 4px rgb(0 0 0 / .35); }
+.pin-group:hover { filter: brightness(1.12); }
 .stop-dot { display: block; position: relative; width: 18px; height: 18px; padding: 0; border: 0; background: none; }
 .stop-dot i { display: block; width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--route); background: var(--card); }
 .stop-dot.booked i { background: var(--booked-fill); }
@@ -184,7 +189,7 @@ button:disabled { cursor: default; opacity: .55; }
 .stop-dot.above b { top: -27px; }
 .zoom { position: absolute; right: 14px; top: 50%; translate: 0 -50%; display: flex; flex-direction: column; gap: 6px; }
 .zoom button { width: 44px; padding: 0; font-size: 22px; background: var(--card); box-shadow: 0 1px 4px rgb(var(--shadow) / .3); }
-.spot-card { position: absolute; z-index: 1; left: 14px; bottom: 14px; width: 330px; max-width: calc(100% - 90px); cursor: auto; box-shadow: 0 3px 14px rgb(var(--shadow) / .35); }
+.spot-card { position: absolute; z-index: 1; left: 14px; bottom: 14px; width: 330px; max-width: calc(100% - 90px); max-height: calc(100% - 28px); overflow-y: auto; cursor: auto; box-shadow: 0 3px 14px rgb(var(--shadow) / .35); }
 .spot-card .close { position: absolute; right: 6px; top: 6px; }
 .spot-card h2 { font-size: 24px; padding-right: 36px; }
 .spot-card p { margin-top: 6px; }
@@ -317,7 +322,8 @@ button:disabled { cursor: default; opacity: .55; }
 .wide { display: block; grid-column: 1 / -1; }
 :is(.part-card, .rental, .city, .memories) :is(input:not([type='checkbox'], [type='file']), select, textarea) { width: 100%; min-height: 44px; padding: 8px 12px; border: var(--field-edge) solid var(--field-line); border-radius: var(--button-round); background: var(--field); }
 :is(.part-card, .rental, .city, .memories) textarea { display: block; resize: vertical; }
-:is(.part-card, .rental, .city, .memories) input[aria-invalid] { border-color: var(--warn); }
+:is(.part-card, .rental, .city, .memories, dialog) input[aria-invalid] { border-color: var(--warn); }
+.wrong { display: block; margin-top: 4px; font-size: 14px; font-weight: 600; color: var(--warn); }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; cursor: pointer; }
 .check input { width: 20px; height: 20px; margin: 0; accent-color: var(--main); }
 .checks { gap: 0 22px; }
@@ -520,6 +526,7 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 36
 dialog header { padding: 18px 24px 12px; }
 dialog header h2 { font-size: 26px; font-weight: 800; line-height: 1.2; }
 dialog .fields { padding: 4px 24px 20px; overflow-y: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px; }
+dialog footer .ask { flex: 1 1 260px; font-weight: 700; }
 dialog footer { padding: 14px 24px 18px; border-top: 1px solid var(--card-line); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .field { grid-column: span 2; min-width: 0; }
 .field.one { grid-column: span 1; }
@@ -593,8 +600,7 @@ p + .setting { margin-top: 10px; }
   .trip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .places { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .places.one { grid-template-columns: minmax(0, 1fr); }
-  .map-page { grid-template-columns: minmax(0, 1fr); height: auto; }
-  .map-page .map-box { height: 560px; order: -1; }
+  .map-page { grid-template-columns: 290px minmax(0, 1fr); gap: 12px; }
   .around-top, .around, .recap-top, .story, .story.flip { grid-template-columns: minmax(0, 1fr); }
   .story.flip > .picture { order: 0; }
   .story > .picture { min-height: 260px; }
@@ -612,6 +618,9 @@ p + .setting { margin-top: 10px; }
   .facts-list { flex-basis: 100%; }
   .pass { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pass > :first-child { grid-column: 1 / -1; }
+  .app:not(.map-look):has(> .map-page) { height: auto; }
+  .map-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .map-page .map-box { height: 560px; order: -1; }
   .map-types { flex-wrap: nowrap; overflow-x: auto; pointer-events: auto; }
   .map-types button { flex: none; }
   }

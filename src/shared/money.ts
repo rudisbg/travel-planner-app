@@ -44,11 +44,20 @@ export function inCurrency<T extends Pick<ItemFields, 'price' | 'currency'>>(ite
   return price === null ? item : { ...item, price, currency: ex.currency }
 }
 
-/** "€884", "€60.63", "JP¥12,000", "US$20" */
+/** Writes a number with a decimal comma, and a space between thousands so that the two can't be mixed up. */
+const withComma = (n: number, options: Intl.NumberFormatOptions): string =>
+  new Intl.NumberFormat('en-GB', options).formatToParts(n).map((p) => ({ decimal: ',', group: '\u00a0' } as Record<string, string>)[p.type] ?? p.value).join('')
+/** "7,9" or "12 000" */
+export const plainNumber = (n: number, decimals = 0): string => withComma(n, { maximumFractionDigits: decimals })
+
+/** "€884", "€60,63", "JP¥12 000", "US$20" */
 export function money(n: number, currency: string): string {
   const whole = Number.isInteger(roundMoney(n, currency))
-  return n.toLocaleString('en-GB', { style: 'currency', currency, ...(whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}) })
+  return withComma(n, { style: 'currency', currency, ...(whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}) })
 }
+/** A price as it stands in a field: "19", "19,50". Empty without one. */
+export const priceText = (n: number | null): string =>
+  (n === null ? '' : (Number.isInteger(n) ? String(n) : n.toFixed(Math.max(2, String(n).split('.')[1]?.length ?? 0))).replace('.', ','))
 
 const names = new Intl.DisplayNames('en', { type: 'currency' })
 /** "Japanese Yen (JPY)" */

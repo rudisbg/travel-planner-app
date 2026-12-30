@@ -61,15 +61,34 @@ export const shortDay = (day: string): string => written.short(...(day.split('-'
 /** "Wed 16/06" */
 export const longDay = (day: string): string => `${weekday(day)} ${shortDay(day)}`
 
+/** The number of a month, from its name or the first three letters or more of it. 0 when it isn't one. */
+export const monthNumber = (word: string): number => (word.length < 3 ? 0 : MONTHS.findIndex((m) => m.toLowerCase().startsWith(word.toLowerCase()) || (m === 'September' && /^sept$/i.test(word))) + 1)
+
+/** The day without a year that falls in these days, or else the one closest to the first of them. */
+export function dayWithin(month: number, date: number, from: string, to: string): string | null {
+  const days = [-1, 0, 1].map((n) => toDay(Number(from.slice(0, 4)) + n, month, date)).filter((d) => d !== null)
+  return days.find((d) => d >= from && d <= to) ?? days.sort((a, b) => Math.abs(daysBetween(from, a)) - Math.abs(daysBetween(from, b)))[0] ?? null
+}
+
 /**
- * Reads a typed day such as 12/06/2027, 12.6.2027 or 12-06-2027, in the order chosen in the settings. One that starts
- * with the year is always clear. Null when it is not finished or does not exist.
+ * Reads a typed day such as 12/06/2027, 12.6.2027 or 12 june 2027, in the order chosen in the settings. One that starts
+ * with the year is always clear. Null when it is not finished or does not exist. With the days it should lie within,
+ * the year can be left out or be short.
  */
-export function readDay(typed: string): string | null {
-  const [a, b, c, ...more] = typed.trim().replace(/\.$/, '').split(/[\s./-]+/)
-  if (!a || !b || !c || more.length || ![a, b, c].every((x) => /^\d+$/.test(x))) return null
-  const [year, month, date] = a.length === 4 ? [a, b, c] : written.order === 'mdy' ? [c, a, b] : [c, b, a]
-  return /^[1-9]\d{3}$/.test(year) && month.length < 3 && date.length < 3 ? toDay(Number(year), Number(month), Number(date)) : null
+export function readDay(typed: string, within?: [from: string, to: string]): string | null {
+  const words = typed.trim().split(/[\s./,-]+/).filter(Boolean).map((w) => w.replace(/^(\d+)(st|nd|rd|th)$/i, '$1'))
+  const named = words.findIndex(monthNumber)
+  if (named > 1) return null
+  const numbers = words.map((w, i) => (i === named ? String(monthNumber(w)) : w))
+  if (numbers.length < 2 || numbers.length > 3 || !numbers.every((w) => /^\d+$/.test(w))) return null
+  const order = named >= 0 ? (named ? 'dmy' : 'mdy') : numbers[0]!.length === 4 ? 'ymd' : written.order
+  const [a, b, c = ''] = numbers as [string, string, string?]
+  const [year, month, date] = !c ? ['', ...(order === 'dmy' ? [b, a] : [a, b])] : order === 'ymd' && a.length === 4 ? [a, b, c] : order === 'mdy' ? [c, a, b] : [c, b, a]
+  if (month!.length > 2 || date!.length > 2) return null
+  if (/^[1-9]\d{3}$/.test(year!)) return toDay(Number(year), Number(month), Number(date))
+  if (!within) return null
+  if (!year) return dayWithin(Number(month), Number(date), ...within)
+  return year.length === 2 ? toDay(2000 + Number(year), Number(month), Number(date)) : null
 }
 /** "12/06/2027 to 19/06/2027" */
 export const rangeLabel = (from: string, to: string): string => (from === to ? fullDay(from) : `${fullDay(from)} to ${fullDay(to)}`)
@@ -89,13 +108,6 @@ export function listDays(days: string[]): string {
 /** Today in the computer's own time zone. */
 export function today(now = new Date()): string {
   return toDay(now.getFullYear(), now.getMonth() + 1, now.getDate())!
-}
-
-export function formatTime(time: string, time24: boolean): string {
-  if (time24) return time
-  const [h, m] = time.split(':')
-  const hour = Number(h)
-  return `${hour % 12 || 12}:${m} ${hour < 12 ? 'am' : 'pm'}`
 }
 
 /** Reads a typed time such as 9, 930, 9.30, 21:15 or 9 pm. Null when it isn't one. */

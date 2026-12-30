@@ -3,7 +3,6 @@ import { dateNumber, daysBetween, monthName, shortDay, today, weekday } from '..
 import { blocksOf, spanOf, type Timed } from '../../../shared/hours'
 import { calendarRows, usualTime, type Entry } from '../../../shared/plan'
 import type { Trip } from '../../../shared/types'
-import { useTime } from '../app-context'
 import { Icon, iconOf } from '../parts/Icon'
 import type { useArrange } from '../parts/use-arrange'
 
@@ -19,7 +18,6 @@ export function WeekSheet({ trip, showDay, onDay, gaps, nights, picked, pick, wh
   onDay: (day: string) => Entry[]; gaps: Gap[]; nights: Night[]; picked: string | undefined; pick: (id: string) => void
   when: (entry: Entry) => string; arrange: ReturnType<typeof useArrange>; children: ReactNode
 }) {
-  const time = useTime()
   const rows = calendarRows(trip)
   const weekOf = (day: string): number => Math.max(0, rows.findIndex((r) => r.includes(day)))
   const [week, setWeek] = useState(() => weekOf(showDay ?? today()))
@@ -38,8 +36,13 @@ export function WeekSheet({ trip, showDay, onDay, gaps, nights, picked, pick, wh
 
   const box = useRef<HTMLDivElement>(null)
   const [high, setHigh] = useState(330)
+  /** How wide the scrollbar is, so the days above it stay over their columns. */
+  const [bar, setBar] = useState(0)
   useLayoutEffect(() => {
-    const see = new ResizeObserver(([entry]) => setHigh(Math.round(entry!.contentRect.height)))
+    const see = new ResizeObserver(([entry]) => {
+      setHigh(Math.round(entry!.contentRect.height))
+      setBar(box.current!.offsetWidth - box.current!.clientWidth)
+    })
     see.observe(box.current!)
     return () => see.disconnect()
   }, [])
@@ -49,7 +52,16 @@ export function WeekSheet({ trip, showDay, onDay, gaps, nights, picked, pick, wh
     return { d, open, entries, blocks: blocksOf([...open.map((): Timed => ({ start: null, end: null })), ...entries.map(timed)], from, to, 38 / hour, 30 / hour) }
   })
   const long = Math.max(to - from, ...columns.flatMap((c) => c.blocks.map((x) => x.top + x.height)))
-  const cells: CSSProperties = { '--n': days.length } as CSSProperties
+  const cells: CSSProperties = { '--n': days.length, '--bar': `${bar}px` } as CSSProperties
+  // What was just picked or added can be in the evening, below what shows.
+  const place = picked && columns.some((c) => c.entries.some((e) => e.item.id === picked)) ? `${picked} ${week}` : null
+  useEffect(() => {
+    const hours = box.current!, block = place && hours.querySelector<HTMLElement>(`[data-box="${CSS.escape(place.split(' ')[0]!)}"]`)
+    if (!block) return
+    const { top, bottom } = block.getBoundingClientRect(), seen = hours.getBoundingClientRect()
+    if (top < seen.top) hours.scrollTop -= seen.top - top + 8
+    else if (bottom > seen.bottom) hours.scrollTop += Math.min(bottom - seen.bottom + 8, top - seen.top)
+  }, [place, high, long])
   const share = (n: number): string => `${(n / days.length) * 100}%`
 
   return (
@@ -63,7 +75,7 @@ export function WeekSheet({ trip, showDay, onDay, gaps, nights, picked, pick, wh
         </div>
         <div className="sheet-hours" ref={box}>
           <div className="hours" style={{ '--hour': `${hour}px`, height: long * hour } as CSSProperties}>
-            <div className="hour-names" aria-hidden="true">{Array.from({ length: to - from }, (_, i) => <span key={i} style={{ top: i * hour }}>{time(`${String(from + i).padStart(2, '0')}:00`)}</span>)}</div>
+            <div className="hour-names" aria-hidden="true">{Array.from({ length: to - from }, (_, i) => <span key={i} style={{ top: i * hour }}>{`${String(from + i).padStart(2, '0')}:00`}</span>)}</div>
             <div className="cells hour-days">
               {columns.map(({ d, open, entries, blocks }) => {
                 const at = (n: number): CSSProperties => ({ top: blocks[n]!.top * hour, height: blocks[n]!.height * hour - 2 })

@@ -9,6 +9,8 @@ export interface Actions {
   load(): Snapshot
   addTrip(fields: TripFields): string
   changeTrip(id: string, changes: Partial<TripFields>): void
+  /** Changes a trip, and moves everything in it by this many days. */
+  moveTrip(id: string, changes: Partial<TripFields>, days: number): void
   removeTrip(id: string): void
   addItem(tripId: string, fields: Partial<ItemFields>): string
   changeItem(id: string, changes: Partial<ItemFields>): void
@@ -37,7 +39,7 @@ export interface Actions {
   linkSpot(id: string, itemId: string): void
   /** Says where a place that the trip goes through is. */
   setPlace(tripId: string, name: string, at: Point): void
-  /** Looks up where these places are and remembers it. Returns the ones it could not find. */
+  /** Looks up where these places are and remembers it. Returns the ones to ask for again, because the search did not answer. */
   findPlaces(tripId: string, names: string[]): Promise<string[]>
   /** Looks once more at places that an older version put on the map, and moves the ones that are not where their town is. */
   recheckPlaces(tripId: string): Promise<MovedPlace[]>
@@ -51,8 +53,8 @@ export interface Actions {
   suggestStops(query: string, near: Point | null): Promise<FoundPlace[]>
   /** The place that a Google Maps link is about. */
   openMapLink(text: string, near: Point[]): Promise<FoundPlace>
-  /** Looks up where the plans of a trip are that have a place and no spot on the map yet. */
-  findPlans(tripId: string): Promise<void>
+  /** Looks up where the plans of a trip are that have a place and no spot on the map yet. False when the search did not answer. */
+  findPlans(tripId: string): Promise<boolean>
   guessZone(name: string, destinations: string): Promise<ZoneGuess | null>
   saveTransport(tripId: string, transport: Transport): void
   /** Puts a part of the way or a rental car in the calendar as booked. */
@@ -73,13 +75,15 @@ export interface Actions {
   attachTickets(itemId: string): Promise<number>
   openTicket(id: string): Promise<void>
   removeTicket(id: string): void
+  /** Puts back a ticket that was just taken off. */
+  restoreTicket(id: string): void
   setCoverPhoto(tripId: string, jpeg: Uint8Array): void
   setPresetCover(tripId: string, name: string): void
   /** Returns the name of the saved file, or null when the person cancelled. */
   exportCalendar(tripId: string, bookedOnly: boolean): Promise<string | null>
   openGoogleImport(): Promise<void>
   openLink(url: string): Promise<void>
-  changeSettings(changes: Partial<Pick<Settings, 'look' | 'colour' | 'time24' | 'dateFormat' | 'distance' | 'temperature' | 'currency' | 'textSize' | 'strongContrast' | 'aiShareReferences'>>): void
+  changeSettings(changes: Partial<Pick<Settings, 'look' | 'colour' | 'dateFormat' | 'distance' | 'currency' | 'textSize' | 'strongContrast' | 'aiShareReferences'>>): void
   /** Gets the newest exchange rates now. */
   refreshRates(): Promise<void>
   backUp(): Promise<string | null>

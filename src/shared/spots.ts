@@ -1,3 +1,4 @@
+import { plainNumber } from './money'
 import type { Stretch } from './places'
 import type { PlaceAt, Trail } from './types'
 
@@ -52,12 +53,12 @@ export type DistanceUnit = 'km' | 'miles'
 export function distance(meters: number, unit: DistanceUnit): string {
   if (unit === 'km' && meters < 995) return `${Math.round(meters / 10) * 10} m`
   const n = meters / (unit === 'km' ? 1000 : 1609.344)
-  const text = n.toLocaleString('en-GB', { maximumFractionDigits: n < 10 ? 1 : 0 })
+  const text = plainNumber(n, n < 10 ? 1 : 0)
   return `${text} ${unit === 'km' ? 'km' : text === '1' ? 'mile' : 'miles'}`
 }
 /** "640 m" or "2,100 ft" */
 export const height = (meters: number, unit: DistanceUnit): string =>
-  unit === 'km' ? `${Math.round(meters).toLocaleString('en-GB')} m` : `${Math.round(meters / 0.3048).toLocaleString('en-GB')} ft`
+  unit === 'km' ? `${plainNumber(Math.round(meters))} m` : `${plainNumber(Math.round(meters / 0.3048))} ft`
 
 /** Names are compared without capitals and outer spaces, the way people mean them. */
 export const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -110,4 +111,20 @@ export function makeTrail(lines: (Point & { up: number | null })[][]): Trail | n
     lines: real.map((l) => l.filter((_, i) => i % every === 0 || i === l.length - 1).map((p) => [place(p.lon), place(p.lat)])),
     meters: Math.round(meters), climb: heights ? Math.round(climb) : null
   }
+}
+
+/**
+ * Puts what would lie on top of each other together. "At" is where each one is on the screen, and "apart" how far they have
+ * to be from each other. Each group is a list of positions in the given list, and most hold only one.
+ */
+export function together(at: { x: number; y: number }[], apart: { x: number; y: number }): number[][] {
+  const groups: { x: number; y: number; members: number[] }[] = []
+  at.forEach((p, i) => {
+    const group = groups.find((g) => Math.abs(g.x - p.x) < apart.x && Math.abs(g.y - p.y) < apart.y)
+    if (!group) return groups.push({ ...p, members: [i] })
+    const n = group.members.push(i)
+    group.x += (p.x - group.x) / n
+    group.y += (p.y - group.y) / n
+  })
+  return groups.map((g) => g.members)
 }

@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { addDays, longDay } from '../../../shared/dates'
-import { inCurrency, money, roundMoney, toNumber } from '../../../shared/money'
+import { inCurrency, money, priceText, roundMoney, toNumber } from '../../../shared/money'
 import { CAR_SIZES, blankOffer, offerTotal, openRentals, partTitle, pickedOffer, rentalItem, rentalSpan, type Insurance, type Offer, type Rental } from '../../../shared/transport'
 import { OFFER_CHECKS, pick, problems } from '../../../shared/validate'
 import { useApp, useExchange } from '../app-context'
-import { CurrencySelect, Dialog, Field } from '../parts/controls'
+import { CurrencySelect, Dialog, Field, PriceInput } from '../parts/controls'
 import { Check, insuranceOptions, NotesField, Stepper, Switch, TimeField } from '../parts/fields'
 import { pickWay, type Editing } from './Transport'
 
@@ -107,15 +107,14 @@ export function RentalCard({ rental, editing }: { rental: Rental; editing: Editi
 
 function OfferForm({ offer, onClose, onSave, onRemove }: { offer: Offer; onClose: () => void; onSave: (offer: Offer) => void; onRemove: () => void }) {
   const [form, setForm] = useState(offer)
-  const text = (v: number | null): string => (v === null ? '' : String(v))
   const [typed, setTyped] = useState({
-    price: text(offer.price), partial: text(offer.partial), full: text(offer.full), deposit: text(offer.deposit), seats: text(offer.seats),
-    none: text(offer.risk.none), riskPartial: text(offer.risk.partial), riskFull: text(offer.risk.full)
+    price: priceText(offer.price), partial: priceText(offer.partial), full: priceText(offer.full), deposit: priceText(offer.deposit), seats: priceText(offer.seats),
+    none: priceText(offer.risk.none), riskPartial: priceText(offer.risk.partial), riskFull: priceText(offer.risk.full)
   })
   const [error, setError] = useState('')
   const set = (changes: Partial<Offer>): void => { setForm((f) => ({ ...f, ...changes })); setError('') }
   const number = (key: keyof typeof typed, label: string, placeholder = '') => (
-    <Field label={label} size="one">{(id) => <input id={id} inputMode="decimal" placeholder={placeholder} value={typed[key]} onChange={(e) => { setTyped((t) => ({ ...t, [key]: e.target.value })); setError('') }} />}</Field>
+    <Field label={label} size="one">{(id) => <PriceInput id={id} placeholder={placeholder} value={typed[key]} onChange={(value) => { setTyped((t) => ({ ...t, [key]: value })); setError('') }} />}</Field>
   )
   const save = (): void => {
     if (!form.company.trim()) return setError('Give the company first.')

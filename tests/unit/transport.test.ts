@@ -5,7 +5,7 @@ import { averageRating, NO_MEMORIES, photosOf, visited } from '../../src/shared/
 import { EUROS } from '../../src/shared/money'
 import { stretches } from '../../src/shared/places'
 import {
-  NO_TRANSPORT, SINGLES, TAP, blankOffer, blankRental, paysOff, daysIn, extrasOf, legItem, offerTotal, partsOf, putOn, rentalItem, rentalSpan, ticketsCost, transportCost,
+  NO_TRANSPORT, SINGLES, TAP, blankOffer, blankRental, paysOff, daysIn, extrasOf, legItem, offerTotal, otherTravel, partsOf, putOn, rentalItem, rentalSpan, ticketsCost, transportCost,
   type CityTickets, type Leg, type Transport
 } from '../../src/shared/transport'
 import { item, trip as plain } from './shared.test'
@@ -35,6 +35,23 @@ describe('the parts of a trip', () => {
     expect(states({ ...NO_TRANSPORT, legs: [{ ...picked, itemId: train.id }] }, [...items, train])[1]).toBe('booked')
     // Taken out of the calendar by hand.
     expect(states({ ...NO_TRANSPORT, legs: [{ ...picked, itemId: 'gone' }] })[1]).toBe('picked')
+  })
+  it('knows a train by its towns when it goes a day before the bed changes, and lists the rest', () => {
+    const ride = (id: string, place: string, endPlace: string, startDate: string, price: number) => item({ id, kind: 'train', title: id, booked: true, startDate, place, endPlace, price })
+    const early = ride('early', 'Ljubljana central', 'Bled', '2027-06-13', 32), out = ride('out', 'Bled', 'Bohinj', '2027-06-15', 5), home = ride('home', 'Ljubljana', 'Vienna', '2027-06-19', 60)
+    const all = [...items, early, out, home]
+    const now = partsOf(trip, stretches(trip, all, undefined), all, NO_TRANSPORT)
+    expect(now.map((p) => [p.state, p.items.map((i) => i.id).filter((id) => ['early', 'out', 'home'].includes(id))])).toEqual([['booked', []], ['booked', ['early']], ['gap', []], ['gap', []], ['booked', ['home']]])
+    const other = otherTravel(all, now)
+    expect(other.map((i) => i.id)).toEqual(['out'])
+    // The same sum as on the overview.
+    expect(transportCost(trip, list, now, NO_TRANSPORT, EUROS, other).perPerson).toBe(85 + 32 + 5 + 60)
+    expect(summarise(trip, all, EUROS).perPerson).toBe(85 + 32 + 5 + 60)
+  })
+  it('needs no booking for a drive that was planned in the calendar', () => {
+    const drive = item({ kind: 'drive', title: 'Drive', startDate: '2027-06-14', place: 'Ljubljana', endPlace: 'Bled' })
+    const all = [...items, drive]
+    expect(partsOf(trip, stretches(trip, all, undefined), all, NO_TRANSPORT)[1]).toMatchObject({ way: 'own', state: 'sorted' })
   })
   it('writes a ride through the night on the day it leaves', () => {
     const part = partsOf(trip, list, items, { ...NO_TRANSPORT, legs: [leg('Ljubljana', 'Bled', '2027-06-14', { startTime: '22:10', endTime: '06:30', later: 1 })] })[1]!
@@ -99,7 +116,12 @@ describe('one line with times and a price', () => {
     ['bus 10:05 to 11:20 €7', { startTime: '10:05', endTime: '11:20', price: 7, currency: 'EUR' }],
     ['train 9.40 €10.50', { startTime: '09:40', price: 10.5, currency: 'EUR' }],
     ['ferry 1200 JPY together', { price: 1200, currency: 'JPY', basis: 'total' }],
-    ['train', {}]
+    ['train', {}],
+    ['32,50', { price: 32.5 }],
+    ['bus 10:05 to 11:20 32,50', { startTime: '10:05', endTime: '11:20', price: 32.5 }],
+    ['train 9:40 45.90', { startTime: '09:40', price: 45.9 }],
+    ['bus 10:05 to 11:20 €7 Blue Lines', { startTime: '10:05', endTime: '11:20', price: 7, currency: 'EUR', company: 'Blue Lines' }],
+    ['train IC 501 9:40 from 12.30 to 14.10', { startTime: '12:30', endTime: '14:10', company: 'IC 501' }]
   ])('%s', (line, read) => expect(readQuick(line)).toEqual(read))
 })
 

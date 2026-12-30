@@ -48,8 +48,6 @@ export interface LineSize {
   /** Days in one row, and how wide all of them are together in pixels. */
   across: number
   width: number
-  /** How a time is written. */
-  time?: (time: string) => string
 }
 
 /** Sizes in pixels, as the styles draw them. */
@@ -88,7 +86,7 @@ function place(rides: Ride[], at: (day: string) => number, trip: { startDate: st
 
 /** Works out what to draw for each week. */
 export function lineOf(trip: { startDate: string; endDate: string }, weeks: string[][], size: LineSize, rides: Ride[], beds: Bed[], cars: Wheels[] = []): Week[] {
-  const first = weeks[0]![0]!, { across, width, time = (t: string) => t } = size
+  const first = weeks[0]![0]!, { across, width } = size
   const pixels = (n: number): number => (n * across) / width
   const at = (day: string): number => daysBetween(first, day)
   const placed = place(rides, at, trip, size, pixels(SQUARE))
@@ -165,7 +163,7 @@ export function lineOf(trip: { startDate: string; endDate: string }, weeks: stri
       // Squares that touch, as with a change of train, share their time from the first to the last.
       while (mine[i + 1] && mine[i + 1]!.from - group.at(-1)!.to < TINY) group.push(mine[++i]!)
       const [a, b] = [group[0]!, group.at(-1)!]
-      const fromTo = (start: string | null, end: string | null): string => [start, end].flatMap((t) => (t ? [time(t)] : [])).join(' – ')
+      const fromTo = (start: string | null, end: string | null): string => [start, end].filter(Boolean).join(' – ')
       const text = group.every((p) => p.ride.start) ? fromTo(a.ride.start, b.ride.end ?? (group.length > 1 ? b.ride.start : null))
         : [...new Set(group.map((p) => (p.ride.start ? fromTo(p.ride.start, p.ride.end) : p.ride.name)))].join(', ')
       const long = pixels(text.length * LABEL_LETTER + 8)

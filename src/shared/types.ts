@@ -278,10 +278,8 @@ export type Colour = (typeof COLOURS)[number]
 export interface Settings {
   look: Look
   colour: Colour
-  time24: boolean
   dateFormat: DateFormat
   distance: 'km' | 'miles'
-  temperature: 'celsius' | 'fahrenheit'
   /** The currency prices are shown in. */
   currency: string
   rates: Rates | null

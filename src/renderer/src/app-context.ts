@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { Actions, Bridge } from '../../shared/api'
-import { formatTime, today } from '../../shared/dates'
+import { today } from '../../shared/dates'
 import type { Exchange } from '../../shared/money'
 import type { Item, ItemFields, Photo, Snapshot, Stop, Trip, UpdateState } from '../../shared/types'
 
@@ -36,10 +36,6 @@ export const useApp = (): AppContext => useContext(Context)!
 export const useExchange = (): Exchange => {
   const { currency, rates } = useApp().data.settings
   return { currency, rates }
-}
-export const useTime = (): ((time: string) => string) => {
-  const { time24 } = useApp().data.settings
-  return (time) => formatTime(time, time24)
 }
 
 export const PRESET_COVERS: [name: string, label: string][] = [

@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:f
 import { extname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { categoryOf } from '../shared/categories'
+import { addDays } from '../shared/dates'
 import { NO_TRANSPORT, type Transport } from '../shared/transport'
 import { MAX_PLANS } from '../shared/stays'
 import { sameName as same, type Point, type SpotFields } from '../shared/spots'
@@ -52,7 +53,7 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
 
 const DEFAULTS: Settings = {
   look: 'classic', colour: 'original',
-  time24: true, dateFormat: '31/12/2027', distance: 'km', temperature: 'celsius', currency: 'EUR', rates: null, textSize: 100, strongContrast: false,
+  dateFormat: '31/12/2027', distance: 'km', currency: 'EUR', rates: null, textSize: 100, strongContrast: false,
   aiFolder: null, aiShareReferences: false, backupFolder: null, lastBackup: null, seenVersion: null
 }
 const COVERS = ['preset:hills', 'preset:fjord', 'preset:lake', 'preset:larches', 'preset:fuji', 'preset:canyon', 'preset:edinburgh', 'preset:poppies']
@@ -78,6 +79,7 @@ export const SUBFOLDERS = ['tickets', 'covers', 'photos']
 /** Holds all trip data: one SQLite file, with tickets and photos beside it. */
 export class Store {
   private db!: DatabaseSync
+  private detached = new Map<string, Row>()
 
   constructor(readonly folder: string) {
     this.open()
@@ -209,7 +211,8 @@ export class Store {
 
   settings(): Settings {
     const saved = Object.fromEntries(this.all<{ key: string; value: string }>('SELECT * FROM settings').map((s) => [s.key, JSON.parse(s.value)]))
-    return { ...DEFAULTS, ...saved }
+    // Settings that older versions had, such as the 12-hour clock, are left out.
+    return { ...DEFAULTS, ...Object.fromEntries(Object.entries(saved).filter(([key]) => Object.hasOwn(DEFAULTS, key))) } as Settings
   }
 
   snapshot(): Snapshot {
@@ -267,6 +270,24 @@ export class Store {
     const next = { ...this.trip(id), ...changes }
     refuse(tripProblems(next))
     this.update('trips', id, { ...only(changes, TRIP_KEYS), updatedAt: new Date().toISOString() })
+  }
+
+  /** Changes a trip, and moves everything in it that has a day along with it. */
+  moveTrip(id: string, changes: Partial<TripFields>, days: number): void {
+    if (!Number.isInteger(days) || Math.abs(days) > 40_000) throw new UserError('That is too far to move a trip.')
+    this.transaction(() => {
+      this.changeTrip(id, changes)
+      // Also what was removed, so that bringing it back puts it where it belongs. Moving along is not an edit.
+      const by = `${days >= 0 ? '+' : ''}${days} days`
+      this.db.prepare('UPDATE items SET startDate = date(startDate, ?), endDate = date(endDate, ?) WHERE tripId = ?').run(by, by, id)
+      this.db.prepare('UPDATE stops SET startDate = date(startDate, ?), endDate = date(endDate, ?) WHERE planId IN (SELECT id FROM plans WHERE tripId = ?)').run(by, by, id)
+      const t = this.transport(id)
+      if (t === NO_TRANSPORT) return
+      this.saveTransport(id, {
+        ...t, legs: t.legs.map((l) => ({ ...l, day: addDays(l.day, days) })),
+        tickets: t.tickets.map((c) => ({ ...c, on: Object.fromEntries(Object.entries(c.on).map(([day, v]) => [addDays(day, days), { ...v, start: addDays(v.start, days) }])) }))
+      })
+    })
   }
 
   removeTrip(id: string): void {
@@ -452,10 +473,17 @@ export class Store {
     this.savePiece('memories', tripId, memories)
   }
 
-  /** Deletes photos that no trip uses anymore. Taking one off a trip leaves its file, so that can be undone until the next start. */
-  sweepPhotos(): void {
+  /** Deletes photos and tickets that nothing uses anymore. Taking one off leaves its file, so that can be undone until the next start. */
+  sweepFiles(): void {
     const used = new Set(this.all<{ data: string }>('SELECT data FROM memories').flatMap((r) => (JSON.parse(r.data) as Memories).places.flatMap((p): Photo[] => p.photos)))
-    for (const file of readdirSync(join(this.folder, 'photos'))) if (!used.has('file:' + file)) rmSync(join(this.folder, 'photos', file), { force: true })
+    const covers = new Set(this.all<{ cover: string }>('SELECT cover FROM trips').map((t) => t.cover))
+    const tickets = new Set(this.all<{ file: string }>('SELECT file FROM tickets').map((t) => t.file))
+    const sweep = (sub: string, keep: (file: string) => boolean): void => {
+      for (const file of readdirSync(join(this.folder, sub))) if (!keep(file)) rmSync(join(this.folder, sub, file), { force: true })
+    }
+    sweep('photos', (file) => used.has('file:' + file))
+    sweep('covers', (file) => covers.has('file:' + file))
+    sweep('tickets', (file) => tickets.has(file))
   }
 
   // ---------- comparing stays ----------
@@ -609,17 +637,24 @@ export class Store {
     return path
   }
 
+  /** Takes a ticket off. Its file stays until the next start, so it can be put back. */
   removeTicket(id: string): void {
-    const found = this.all<{ file: string }>('SELECT file FROM tickets WHERE id = ?', id)[0]
+    const found = this.all<Row>('SELECT rowid, id, itemId, name, file FROM tickets WHERE id = ?', id)[0]
     if (!found) return
+    this.detached.set(id, found)
     this.db.prepare('DELETE FROM tickets WHERE id = ?').run(id)
-    rmSync(join(this.folder, 'tickets', found.file), { force: true })
+  }
+
+  restoreTicket(id: string): void {
+    const found = this.detached.get(id)
+    if (!found) throw new UserError('That ticket is no longer here.')
+    this.insert('tickets', found)
+    this.detached.delete(id)
   }
 
   setCover(tripId: string, cover: string): void {
-    const old = this.trip(tripId).cover
+    this.trip(tripId)
     this.update('trips', tripId, { cover, updatedAt: new Date().toISOString() })
-    if (old !== cover && old.startsWith('file:')) rmSync(join(this.folder, 'covers', old.slice(5)), { force: true })
   }
 
   changeSettings(changes: Partial<Settings>): void {

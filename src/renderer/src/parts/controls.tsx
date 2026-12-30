@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { addDays, dateNumber, dateStyle, dayRange, formatTime, fullDay, isDay, monthName, readDay, readTime, today, weekdayIndex } from '../../../shared/dates'
-import { CURRENCIES, currencyName } from '../../../shared/money'
-import { useApp } from '../app-context'
+import { addDays, dateNumber, dateStyle, dayRange, fullDay, isDay, monthName, readDay, readTime, today, weekdayIndex } from '../../../shared/dates'
+import { CURRENCIES, currencyName, priceText, toNumber } from '../../../shared/money'
+import { useOnce } from './use-once'
 
 /** A row of buttons where one is chosen. */
 export function Choices<T extends string | number>({ label, options, value, onPick }: {
@@ -16,28 +16,49 @@ export function Choices<T extends string | number>({ label, options, value, onPi
   )
 }
 
-export function Dialog({ title, onClose, onSubmit, footer, children }: {
-  title: string; onClose: () => void; onSubmit: () => void; footer: ReactNode; children: ReactNode
+/** A window with a form. Esc asks first once something was filled in, or when the form says that something changed. */
+export function Dialog({ title, onClose, onSubmit, changed = false, footer, children }: {
+  title: string; onClose: () => void; onSubmit: () => unknown; changed?: boolean; footer: ReactNode; children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
+  const typed = useRef(false)
+  /** Where the person was typing when they pressed Esc. Null while nothing is asked. */
+  const [leaving, setLeaving] = useState<HTMLElement | null>(null)
+  const submit = useOnce(onSubmit)
+  const leave = (): void => {
+    if (leaving) stay()
+    else if (typed.current || changed) setLeaving(document.activeElement as HTMLElement)
+    else onClose()
+  }
+  const stay = (): void => { setLeaving(null); leaving!.focus() }
   useEffect(() => {
     const box = ref.current!
     box.showModal()
     return () => box.close()
   }, [])
   return (
-    <dialog ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose() }}>
-      <form noValidate onSubmit={(e) => {
+    <dialog ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); leave() }}
+      onKeyDown={(e) => {
+        // The browser closes a window at the second Esc in a row, whatever the page says, so Esc is handled here. An open calendar goes first.
+        if (e.key !== 'Escape' || e.defaultPrevented || ref.current!.querySelector(':popover-open')) return
+        e.preventDefault()
+        leave()
+      }}>
+      <form noValidate onInput={() => { typed.current = true }} onSubmit={(e) => {
         e.preventDefault()
         // A half-typed date or time is still shown but not passed on, so saving would quietly keep the old one.
         const unfinished = e.currentTarget.querySelector<HTMLInputElement>('.date-field input:invalid, .time-field:invalid')
         if (unfinished) unfinished.reportValidity()
-        else onSubmit()
+        else submit()
       }}>
         <header><h2 id={id}>{title}</h2></header>
         <div className="fields">{children}</div>
-        <footer>{footer}</footer>
+        <footer>{leaving ? <>
+          <p className="ask">Discard what you filled in?</p>
+          <button type="button" className="main-button" autoFocus onClick={stay}>Keep writing</button>
+          <button type="button" className="plain-button" onClick={onClose}>Discard</button>
+        </> : footer}</footer>
       </form>
     </dialog>
   )
@@ -60,8 +81,11 @@ export function Field({ label, size = 'half', hint, children }: {
  * A day, written the way that is chosen in the settings. The browser's own date field follows the language of
  * Windows, which puts the month first and starts the week on Sunday on many computers.
  */
-export function DateField({ id, value, min, max, onChange }: {
-  id: string; value: string | null; min?: string; max?: string; onChange: (day: string | null) => void
+export function DateField({ id, value, min, max, within, onChange }: {
+  id: string; value: string | null; min?: string; max?: string
+  /** The days that one without a year is looked for in, when these are not the first and last allowed. */
+  within?: [from: string, to: string]
+  onChange: (day: string | null) => void
 }) {
   const [text, setText] = useState(value ? fullDay(value) : '')
   const [seen, setSeen] = useState(value)
@@ -91,13 +115,13 @@ export function DateField({ id, value, min, max, onChange }: {
     change((grew && full ? typed + mark : typed).replace(/[\s./-]{2,}/g, mark))
   }
   const tidy = (): void => {
-    const full = order === 'ymd' ? text : text.trim().replace(/^(\d{1,2}\D\d{1,2}\D)(\d{2})$/, (_, start: string, year: string) => `${start}20${year}`)
-    const day = readDay(full)
+    const from = min ?? today()
+    const day = readDay(text, within ?? [from, max ?? addDays(from, 364)])
     if (day) change(fullDay(day))
   }
   return (
     <div className="date-field">
-      <input id={id} ref={field} value={text} inputMode="numeric" autoComplete="off" placeholder={hint} onChange={(e) => type(e.target.value)} onBlur={tidy} />
+      <input id={id} ref={field} value={text} inputMode="numeric" autoComplete="off" placeholder={hint} onChange={(e) => type(e.target.value)} onBlur={tidy} onKeyDown={(e) => { if (e.key === 'Enter') tidy() }} />
       <button type="button" aria-label="Open a calendar" aria-expanded={open} onClick={() => setOpen(!open)}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" aria-hidden="true"><path d="M4 6h16v14H4zM4 10.5h16M8.5 3v5M15.5 3v5" /></svg>
       </button>
@@ -154,33 +178,50 @@ function MonthPicker({ field, value, min, max, onPick, onClose }: { field: HTMLE
   )
 }
 
-/** A time. The browser's own time field shows am and pm when Windows is set to a language that does. */
+/** A time on the 24-hour clock. The browser's own time field shows am and pm when Windows is set to a language that does. */
 export function TimeInput({ id, label, value, onChange, onDone }: { id?: string; label?: string; value: string | null; onChange: (time: string | null) => void; onDone?: (time: string | null) => void }) {
-  const { time24 } = useApp().data.settings
-  const show = (time: string | null): string => (time ? formatTime(time, time24) : '')
-  const [text, setText] = useState(show(value))
+  const [text, setText] = useState(value ?? '')
   const [seen, setSeen] = useState(value)
+  /** The person left the field with something in it that is no time. */
+  const [wrong, setWrong] = useState(false)
   const field = useRef<HTMLInputElement>(null)
+  // The form changed the time itself. What is being typed stays as it is.
   if (seen !== value) {
     setSeen(value)
-    if ((value || null) !== readTime(text)) setText(show(value))
+    if ((value || null) !== readTime(text)) { setText(value ?? ''); setWrong(false) }
   }
-  useEffect(() => { field.current!.setCustomValidity(!text.trim() || readTime(text) ? '' : `Write the time as ${show('19:30')}.`) })
+  useEffect(() => { field.current!.setCustomValidity(!text.trim() || readTime(text) ? '' : TIME_HINT) })
   const type = (typed: string): void => {
-    // The minutes begin by themselves after two numbers.
-    const full = typed.length > text.length && /^([01]\d|2[0-3])$/.test(typed) ? typed + ':' : typed
-    setText(full)
-    onChange(readTime(full.replace(/:$/, '')))
+    setText(typed)
+    setWrong(false)
+    // Saved only once it is whole. While typing, it could still become another time.
+    if (!onDone) onChange(readTime(typed))
   }
   const tidy = (): void => {
     const time = readTime(text.trim().replace(/[:.]$/, ''))
-    if (time) { setText(show(time)); onChange(time) }
-    if (time || !text.trim()) onDone?.(time)
+    setWrong(!time && text.trim() !== '')
+    if (time) setText(time)
+    if (time || !text.trim()) { onChange(time); onDone?.(time) }
   }
-  return (
-    <input id={id} ref={field} className="time-field num" aria-label={label} value={text} inputMode="numeric" autoComplete="off" placeholder={time24 ? 'hh:mm' : 'h:mm am'}
-      onChange={(e) => type(e.target.value)} onBlur={tidy} onKeyDown={(e) => { if (e.key === 'Enter' && onDone) tidy() }} />
-  )
+  return <>
+    <input id={id} ref={field} className="time-field num" aria-label={label} aria-invalid={wrong || undefined} value={text} inputMode="numeric" autoComplete="off" placeholder="hh:mm"
+      onMouseDown={(e) => {
+        // Clicking the field selects the time, so typing replaces it.
+        if (document.activeElement === field.current) return
+        e.preventDefault()
+        field.current!.focus()
+        field.current!.select()
+      }}
+      onChange={(e) => type(e.target.value)} onBlur={tidy} onKeyDown={(e) => { if (e.key === 'Enter') tidy() }} />
+    {wrong && <small className="wrong" role="alert">{TIME_HINT}</small>}
+  </>
+}
+const TIME_HINT = 'Write the time as 19:30.'
+
+/** A price. A comma and a point both work, and it is written with a comma once the person is done with it. */
+export function PriceInput({ id, value, placeholder, onChange }: { id: string; value: string; placeholder?: string; onChange: (typed: string) => void }) {
+  const tidy = (): void => { const n = toNumber(value); if (n !== null && Number.isFinite(n) && priceText(n) !== value) onChange(priceText(n)) }
+  return <input id={id} inputMode="decimal" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} onBlur={tidy} />
 }
 
 const ZONES = Intl.supportedValuesOf('timeZone')

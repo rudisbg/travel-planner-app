@@ -1,7 +1,7 @@
 import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { INSURANCES, INSURANCE_LABEL, type Insurance } from '../../../shared/transport'
 import { TimeInput } from './controls'
-import { toNumber } from '../../../shared/money'
+import { priceText, toNumber } from '../../../shared/money'
 
 // Fields that save by themselves once the person is done with them, for pages without a save button.
 
@@ -29,10 +29,14 @@ export function TextField({ label, value, onSave, className, ...rest }: Extra & 
 export function NumberField({ label, value, onSave, whole = false, min = 0, className, ...rest }: Extra & {
   label: string; value: number | null; onSave: (value: number | null) => void; whole?: boolean; min?: number
 }) {
-  const [typed, setTyped] = useTyped(value === null ? '' : String(value))
+  const [typed, setTyped] = useTyped(priceText(value))
   const n = toNumber(typed)
   const wrong = n !== null && (!Number.isFinite(n) || n < min || (whole && !Number.isInteger(n)))
-  const save = (): void => { if (!wrong && n !== value) onSave(n) }
+  const save = (): void => {
+    if (wrong) return
+    setTyped(priceText(n))
+    if (n !== value) onSave(n)
+  }
   return (
     <label className={className}><span className="label">{label}</span>
       <input {...rest} inputMode={whole ? 'numeric' : 'decimal'} aria-invalid={wrong || undefined} value={typed} onChange={(e) => setTyped(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') save() }} />

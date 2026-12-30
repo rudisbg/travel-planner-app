@@ -6,6 +6,7 @@ import { NO_TRANSPORT, extrasOf, partsOf, type Extra, type Part, type Transport,
 import type { Path, PathMode, Snapshot, Trip } from '../../../shared/types'
 import { hopsOf, type Hop } from '../../../shared/hops'
 import { useApp } from '../app-context'
+import { askAgain } from '../parts/ask-again'
 
 /** Names that were already looked for since the app started, so a name nobody knows is not asked for again and again. */
 const asked = new Set<string>()
@@ -58,12 +59,7 @@ export function useRoute(trip: Trip): TripRoute {
   const missing = [...new Set(list.map((s) => s.name))].filter((name) => !places.some((p) => sameName(p.name, name)))
   const seen = trip.destinations.split(',').map((n) => n.trim()).filter((n, i, all) => n && !list.some((s) => sameName(s.name, n)) && all.findIndex((o) => sameName(o, n)) === i)
   const names = JSON.stringify([...missing, ...seen.filter((name) => !places.some((p) => sameName(p.name, name)))])
-  useEffect(() => {
-    const fresh = (JSON.parse(names) as string[]).filter((name) => !asked.has(trip.id + name))
-    if (!fresh.length) return
-    for (const name of fresh) asked.add(trip.id + name)
-    void act('findPlaces', trip.id, fresh)
-  }, [act, trip.id, names])
+  useEffect(() => lookFor([[trip.id, JSON.parse(names) as string[]]]), [trip.id, names])
   useEffect(() => {
     // Older versions could take a mountain for the town of the same name.
     const key = 'again ' + trip.id
@@ -95,6 +91,20 @@ export function useRoute(trip: Trip): TripRoute {
   return { ...around, route, passing, missing: missing.filter((name) => !sameName(name, trip.name)), ways }
 }
 
+/** Has the app find these names. The ones that the search service gave no answer for are asked again later. */
+function lookFor(wanted: [tripId: string, names: string[]][]): () => void {
+  return askAgain(async () => {
+    let silent = false
+    for (const [tripId, names] of wanted) {
+      const fresh = names.filter((name) => !asked.has(tripId + name))
+      for (const name of fresh) asked.add(tripId + name)
+      const r = fresh.length ? await window.planner.call('findPlaces', tripId, fresh) : null
+      if (r?.ok) for (const name of r.value) { asked.delete(tripId + name); silent = true }
+    }
+    return silent ? { ok: false, error: '' } : { ok: true, value: null }
+  }, () => {})
+}
+
 /** Quietly looks up where the places of all trips are, for the map that shows every trip. */
 export function useFoundPlaces(): void {
   const { data } = useApp()
@@ -104,13 +114,7 @@ export function useFoundPlaces(): void {
     const fresh = names.filter((n) => n && !at.some((p) => sameName(p.name, n)))
     return fresh.length ? [[trip.id, fresh]] : []
   }))
-  useEffect(() => {
-    for (const [tripId, names] of JSON.parse(unknown) as [string, string[]][]) {
-      const fresh = names.filter((name) => !asked.has(tripId + name))
-      for (const name of fresh) asked.add(tripId + name)
-      if (fresh.length) void window.planner.call('findPlaces', tripId, fresh)
-    }
-  }, [unknown])
+  useEffect(() => lookFor(JSON.parse(unknown) as [string, string[]][]), [unknown])
 }
 
 function modeOf(way: Way | null): PathMode | 'air' {

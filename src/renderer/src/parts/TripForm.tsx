@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { today, addDays } from '../../../shared/dates'
+import { today, addDays, daysBetween } from '../../../shared/dates'
 import { toNumber } from '../../../shared/money'
 import { sameName } from '../../../shared/spots'
 import type { FoundPlace, Trip, TripFields, ZoneGuess } from '../../../shared/types'
@@ -9,6 +9,7 @@ import { DateField, Dialog, Field, ZoneSelect } from './controls'
 import { plain } from './ItemForm'
 import { PlaceField } from './PlaceField'
 import { shrink } from './shrink'
+import { useOnce } from './use-once'
 
 export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => void }) {
   const { act, say, go, data } = useApp()
@@ -32,23 +33,43 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
   }, [trip, name, destinations])
   const zone = !own && guess ? guess.zone : form.timeZone
   const file = useRef<HTMLInputElement>(null)
-  const set = (changes: Partial<TripFields>): void => { setForm((f) => ({ ...f, ...changes })); setError('') }
-  const cover = trip && data.trips.find((t) => t.id === trip.id)?.cover
+  const set = (changes: Partial<TripFields>): void => { setForm((f) => ({ ...f, ...changes })); setError(''); setMoving(false) }
+  const [cover, setCover] = useState(trip?.cover ?? '')
+  /** A photo that was opened just now. It is only kept with the rest of the form. */
+  const [photo, setPhoto] = useState<{ url: string; jpeg: Uint8Array } | null>(null)
+  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url) }, [photo])
 
-  const save = async (): Promise<void> => {
+  /** How far the whole trip moves. Only a first day that changes makes it longer or shorter instead. */
+  const start = trip && form.startDate ? daysBetween(trip.startDate, form.startDate) : 0
+  const end = trip && form.endDate ? daysBetween(trip.endDate, form.endDate) : 0
+  const shift = start * end > 0 ? start : 0
+  const shiftText = `${Math.abs(shift) === 1 ? '1 day' : `${Math.abs(shift)} days`} ${shift > 0 ? 'later' : 'earlier'}`
+  const planned = trip ? data.items.filter((i) => i.tripId === trip.id && i.startDate) : []
+  const booked = planned.filter((i) => i.booked).length
+  const way = trip && data.transport[trip.id]
+  const holds = planned.length > 0 || data.plans.some((p) => p.tripId === trip?.id && p.stops.length > 0) || Boolean(way && (way.legs.length || way.tickets.some((t) => Object.keys(t.on).length)))
+  const [moving, setMoving] = useState(false)
+
+  const save = useOnce(async (along?: boolean): Promise<void> => {
     if (!form.name.trim()) return setError('Give the trip a name first.')
     if (!form.startDate || !form.endDate) return setError('Choose the first and last day. You can change them later.')
-    const full = { ...form, timeZone: zone, people: toNumber(people) ?? 1 }
+    const going = toNumber(people)
+    if (going === null) return setError('Say how many people are going.')
+    const full = { ...form, timeZone: zone, people: going }
     const wrong = tripProblems(full)
     if (wrong.length) return setError(plain(wrong[0]!) + '.')
-    const done = trip ? await act('changeTrip', trip.id, full) : await act('addTrip', full)
-    if (!done) return
+    if (shift && holds && along === undefined) return setMoving(true)
+    const done = !trip ? await act('addTrip', full) : along ? await act('moveTrip', trip.id, full, shift) : await act('changeTrip', trip.id, full)
+    if (!done) return setMoving(false)
     const id = typeof done.value === 'string' ? done.value : trip!.id
     const names = full.destinations.split(',')
     for (const { name, lat, lon } of at) if (names.some((n) => sameName(n, name))) await act('setPlace', id, name, { lat, lon })
+    if (trip && photo && cover === photo.url) await act('setCoverPhoto', trip.id, photo.jpeg)
+    else if (trip && cover !== trip.cover && cover.startsWith('preset:')) await act('setPresetCover', trip.id, cover.slice(7))
     onClose()
     if (typeof done.value === 'string') go({ at: 'trip', id: done.value, tab: 'overview' })
-  }
+    if (trip && along) say({ text: `${full.name} and everything in it moved ${shiftText}.`, undo: () => void act('moveTrip', trip.id, { startDate: trip.startDate, endDate: trip.endDate }, -shift) })
+  })
 
   const remove = async (): Promise<void> => {
     if (!trip || !(await act('removeTrip', trip.id))) return
@@ -60,17 +81,26 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
   const useOwnPhoto = async (picked: File | undefined): Promise<void> => {
     if (!picked || !trip) return
     try {
-      await act('setCoverPhoto', trip.id, await shrink(picked))
+      const jpeg = await shrink(picked)
+      const url = URL.createObjectURL(new Blob([jpeg as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }))
+      setPhoto({ url, jpeg })
+      setCover(url)
+      setError('')
     } catch {
       setError('That photo could not be read. Try a JPG or PNG.')
     }
   }
 
   return (
-    <Dialog title={trip ? 'Trip settings' : 'Start a new trip'} onClose={onClose} onSubmit={() => void save()} footer={asking && trip ? <>
-      <p style={{ flex: '1 1 260px', fontWeight: 700 }}>Remove {trip.name} and everything in it?</p>
+    <Dialog title={trip ? 'Trip settings' : 'Start a new trip'} onClose={onClose} onSubmit={() => save()} changed={trip !== null && cover !== trip.cover} footer={asking && trip ? <>
+      <p className="ask">Remove {trip.name} and everything in it?</p>
       <button type="button" className="main-button" onClick={() => void remove()}>Remove the trip</button>
       <button type="button" className="plain-button" onClick={() => setAsking(false)}>Keep it</button>
+    </> : moving ? <>
+      <p className="ask">The trip is {shiftText} now. Move everything in it along?{booked > 0 && ` ${booked === 1 ? 'One thing in it is' : `${booked} things in it are`} booked, so check those dates.`}</p>
+      <button type="button" className="main-button" autoFocus onClick={() => save(true)}>Move it along</button>
+      <button type="button" className="plain-button" onClick={() => save(false)}>Only change the trip dates</button>
+      <button type="button" className="link-button" onClick={() => setMoving(false)}>Back</button>
     </> : <>
       <button className="main-button">{trip ? 'Save' : 'Start planning'}</button>
       <button type="button" className="plain-button" onClick={onClose}>Cancel</button>
@@ -79,7 +109,7 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
     </>}>
       <Field label="Name" size="all">{(id) => <input id={id} autoFocus={!trip} value={form.name} placeholder="Norway by train" onChange={(e) => set({ name: e.target.value })} />}</Field>
       <Field label="First day" size="half">{(id) => (
-        <DateField id={id} value={form.startDate} min={trip ? undefined : addDays(today(), -3650)}
+        <DateField id={id} value={form.startDate} min={trip ? undefined : addDays(today(), -3650)} within={trip ? [addDays(trip.startDate, -182), addDays(trip.startDate, 182)] : [today(), addDays(today(), 364)]}
           onChange={(day) => set({ startDate: day ?? '', ...(day && (!form.endDate || form.endDate < day) ? { endDate: day } : {}) })} />
       )}</Field>
       <Field label="Last day">{(id) => <DateField id={id} min={form.startDate || undefined} value={form.endDate} onChange={(day) => set({ endDate: day ?? '' })} />}</Field>
@@ -101,9 +131,11 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
       {trip && <div className="field all">
         <span className="label">Photo</span>
         <div className="photos">
-          {cover?.startsWith('file:') && <button type="button" aria-pressed="true" aria-label="Your own photo"><img src={coverUrl(cover)} alt="" /></button>}
+          {[photo?.url, trip.cover.startsWith('file:') && trip.cover].map((own) => own && (
+            <button key={own} type="button" aria-label={own === photo?.url ? 'The photo you opened' : 'Your own photo'} aria-pressed={cover === own} onClick={() => setCover(own)}><img src={own === photo?.url ? own : coverUrl(own)} alt="" /></button>
+          ))}
           {PRESET_COVERS.map(([name, label]) => (
-            <button key={name} type="button" aria-label={label} aria-pressed={cover === 'preset:' + name} onClick={() => void act('setPresetCover', trip.id, name)}><img src={coverUrl('preset:' + name)} alt="" /></button>
+            <button key={name} type="button" aria-label={label} aria-pressed={cover === 'preset:' + name} onClick={() => setCover('preset:' + name)}><img src={coverUrl('preset:' + name)} alt="" /></button>
           ))}
         </div>
         <button type="button" className="link-button" style={{ marginTop: 8 }} onClick={() => file.current?.click()}>Use your own photo</button>

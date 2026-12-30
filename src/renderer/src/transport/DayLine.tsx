@@ -5,7 +5,6 @@ import { money } from '../../../shared/money'
 import type { Stretch } from '../../../shared/places'
 import { offerTotal, partTitle, pickedOffer, rentalSpan, timingOf, wayOf, type Part, type Transport } from '../../../shared/transport'
 import { TRAVEL_KINDS, type Item, type Trip } from '../../../shared/types'
-import { useTime } from '../app-context'
 import { iconOfWay } from '../parts/Icon'
 import { TripDays, useTripLine, type BedLook, type CarLook } from '../parts/TripLine'
 import { partName } from './Transport'
@@ -16,8 +15,7 @@ export function DayLine({ trip, list, plan, parts, items, open, onPart, nights }
   /** What the line tells about each night, instead of only the place. */
   nights?: (Bed & BedLook)[]
 }) {
-  const time = useTime()
-  const times = (start: string | null, end: string | null): string => [start, end].flatMap((t) => (t ? [time(t)] : [])).join(' – ')
+  const times = (start: string | null, end: string | null): string => [start, end].filter(Boolean).join(' – ')
 
   // Every part has a square, except the ones that a car covers. One with a change on the way has a square for each train.
   const rides = parts.filter((p) => !(p.way === 'car' && p.state !== 'gap')).flatMap((part): { part: Part; item: Item | null; ride: Ride }[] => {

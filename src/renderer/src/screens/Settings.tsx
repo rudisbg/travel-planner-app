@@ -86,12 +86,8 @@ export function SettingsPage() {
       <section className="card">
         <div className="setting"><div className="what"><b>Dates</b>{{ dmy: 'Day, month, year', mdy: 'Month, day, year', ymd: 'Year, month, day' }[dateStyle().order]}</div>
           <Choices label="Dates" options={DATE_FORMATS.map((f) => [f, f] as const)} value={s.dateFormat} onPick={(dateFormat) => void act('changeSettings', { dateFormat })} /></div>
-        <div className="setting"><div className="what"><b>Time</b></div>
-          <Choices label="Time" options={[['24', '20:00'], ['12', '8:00 pm']]} value={s.time24 ? '24' : '12'} onPick={(v) => void act('changeSettings', { time24: v === '24' })} /></div>
         <div className="setting"><div className="what"><b>Distance</b></div>
           <Choices label="Distance" options={[['km', 'Kilometers'], ['miles', 'Miles']]} value={s.distance} onPick={(distance) => void act('changeSettings', { distance })} /></div>
-        <div className="setting"><div className="what"><b>Temperature</b></div>
-          <Choices label="Temperature" options={[['celsius', 'Celsius'], ['fahrenheit', 'Fahrenheit']]} value={s.temperature} onPick={(temperature) => void act('changeSettings', { temperature })} /></div>
         <div className="setting"><div className="what"><label htmlFor="currency"><b>Currency</b></label></div>
           <CurrencySelect id="currency" value={s.currency} onChange={(currency) => void act('changeSettings', { currency })} /></div>
         <div className="setting"><div className="what"><b>Exchange rates</b>{s.rates ? `From ${fullDay(s.rates.day)}` : 'Not here yet. The app gets them as soon as it can reach the internet.'}</div>

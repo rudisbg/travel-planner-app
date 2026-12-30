@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, extname, join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, screen, shell } from 'electron'
 import type { Actions } from '../shared/api'
 import { writeDatesAs, DATE_FORMATS } from '../shared/dates'
 import { toCalendarFile } from '../shared/ics'
@@ -23,6 +23,7 @@ import { Geo } from './geo'
 import { fetchRates, ratesAreOld } from './rates'
 import { Store } from './store'
 import { Updater } from './updater'
+import { keepPlace, openAt, readPlace, SMALLEST } from './window-place'
 import { findTrackAside } from './tracks-thread'
 import { Ways } from './ways'
 import { UserError } from './user-error'
@@ -39,7 +40,7 @@ if (process.env.TRAVEL_PLANNER_HOME) app.setPath('userData', process.env.TRAVEL_
 let win: BrowserWindow | null = null
 let store: Store
 let ai: AiFolder | null = null
-const geo = new Geo((url, init) => net.fetch(url, init), follow)
+const geo = new Geo((url, init) => net.fetch(url, init), follow, () => net.isOnline())
 const ways = new Ways((url, init) => net.fetch(url, init), () => store, findTrackAside)
 const updater = new Updater((state) => win?.webContents.send('update', state))
 
@@ -59,6 +60,7 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   load: () => store.snapshot(),
   addTrip: (fields) => store.addTrip(fields).id,
   changeTrip: (id, changes) => store.changeTrip(id, changes),
+  moveTrip: (id, changes, days) => store.moveTrip(id, changes, days),
   removeTrip: (id) => store.removeTrip(id),
   addItem: (tripId, fields) => store.addItem(tripId, fields).id,
   changeItem: (id, changes) => store.changeItem(id, changes),
@@ -81,21 +83,20 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   linkSpot: (id, itemId) => store.linkSpot(id, itemId),
   setPlace: (tripId, name, at) => store.setPlace(tripId, name, at),
   findPlaces: async (tripId, names) => {
-    const lost: string[] = []
+    const unanswered: string[] = []
     let found = false
     for (const name of names) {
       const trip = store.trips().find((t) => t.id === tripId)
       if (!trip) break
       const known = store.places().filter((p) => p.tripId === tripId)
       if (known.some((p) => sameName(p.name, name))) continue
-      const at = await geo.locate(name, trip.timeZone, known, !sameName(name, trip.name)).catch(() => null)
+      const at = await geo.locate(name, trip.timeZone, known, !sameName(name, trip.name)).catch(() => { unanswered.push(name); return null })
       // The person can have put it on the map, or removed the trip, while the search was busy.
       const still = store.trips().some((t) => t.id === tripId) && !store.places().some((p) => p.tripId === tripId && sameName(p.name, name))
-      if (!at) lost.push(name)
-      else if (still) { store.setPlace(tripId, name, at, 'found'); found = true }
+      if (at && still) { store.setPlace(tripId, name, at, 'found'); found = true }
     }
     if (found) changed()
-    return lost
+    return unanswered
   },
   recheckPlaces: async (tripId) => {
     const moved: MovedPlace[] = []
@@ -188,6 +189,7 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
     if (problem) throw new UserError('Windows could not open that file. ' + problem)
   },
   removeTicket: (id) => store.removeTicket(id),
+  restoreTicket: (id) => store.restoreTicket(id),
 
   setCoverPhoto: (tripId, jpeg) => {
     const name = randomUUID() + '.jpg'
@@ -219,12 +221,12 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   },
 
   changeSettings: (changes) => {
-    const { look, colour, time24, dateFormat, distance, temperature, currency, textSize, strongContrast, aiShareReferences } = changes
+    const { look, colour, dateFormat, distance, currency, textSize, strongContrast, aiShareReferences } = changes
     if (currency !== undefined && !CURRENCIES.includes(currency)) throw new UserError('The app does not know that currency.')
     if (dateFormat !== undefined && !DATE_FORMATS.includes(dateFormat)) throw new UserError('The app does not know that way to write a date.')
     if (look !== undefined && !LOOKS.includes(look)) throw new UserError('The app does not know that look.')
     if (colour !== undefined && !COLOURS.includes(colour)) throw new UserError('The app does not know that colour.')
-    const chosen = { look, colour, time24, dateFormat, distance, temperature, currency, textSize, strongContrast, aiShareReferences }
+    const chosen = { look, colour, dateFormat, distance, currency, textSize, strongContrast, aiShareReferences }
     store.changeSettings(Object.fromEntries(Object.entries(chosen).filter(([, v]) => v !== undefined)))
     writeDatesAs(store.settings().dateFormat)
     win?.webContents.setZoomFactor(store.settings().textSize / 100)
@@ -288,14 +290,14 @@ let searching: Promise<unknown> = Promise.resolve()
 const soon = (work: Promise<unknown>): Promise<unknown> => Promise.race([work.catch(() => null), new Promise((done) => setTimeout(done, 8_000))])
 
 /** Finds out where the plans of a trip are, one after the other to stay easy on the free search service. */
-function findPlans(tripId: string): Promise<void> {
+function findPlans(tripId: string): Promise<boolean> {
   const next = searching.then(() => lookForPlans(tripId))
   searching = next.catch(() => null)
   return next
 }
-async function lookForPlans(tripId: string): Promise<void> {
+async function lookForPlans(tripId: string): Promise<boolean> {
   const trip = store.trips().find((t) => t.id === tripId)
-  if (!trip) return
+  if (!trip) return true
   let any = false
   const keep = (id: string, before: ItemFields, found: Parameters<Store['foundItem']>[1]): void => {
     // Somebody can have changed or removed it while the search was busy.
@@ -342,6 +344,7 @@ async function lookForPlans(tripId: string): Promise<void> {
     }
   }
   if (any) changed()
+  return online
 }
 /** Where the trip sleeps on a day. */
 function placeOn(tripId: string, day: string | null): Point | null {
@@ -418,14 +421,18 @@ function watchInbox(): void {
 }
 
 function openWindow(): void {
+  const placeFile = join(app.getPath('userData'), 'window.json')
+  const place = readPlace(placeFile)
   win = new BrowserWindow({
-    width: 1320, height: 900, minWidth: 760, minHeight: 560, show: false, backgroundColor: '#b9cb9f', title: 'Travel planner',
+    ...openAt(place, screen.getAllDisplays().map((d) => d.workArea)), minWidth: SMALLEST.width, minHeight: SMALLEST.height, show: false, backgroundColor: '#b9cb9f', title: 'Travel planner',
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false }
   })
   win.once('ready-to-show', () => {
     win?.webContents.setZoomFactor(store.settings().textSize / 100)
+    if (place?.full) win?.maximize()
     win?.show()
   })
+  win.on('close', () => { if (win) keepPlace(placeFile, { ...win.getNormalBounds(), full: win.isMaximized() }) })
   win.on('closed', () => { win = null })
   // The window only ever shows the app itself.
   win.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -469,7 +476,7 @@ else {
     try {
       mkdirSync(folder, { recursive: true })
       store = new Store(folder)
-      store.sweepPhotos()
+      store.sweepFiles()
     } catch (error) {
       dialog.showErrorBox('Travel planner could not open your trips', `${(error as Error).message}\n\nYour data is in:\n${folder}`)
       app.quit()

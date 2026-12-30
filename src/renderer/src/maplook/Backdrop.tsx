@@ -44,7 +44,7 @@ function TripBackdrop({ trip, at, lit }: { trip: Trip; at: Tab | 'trips' | 'sett
   const room = notes ? { left: 90, top: 90, right: 60, bottom: 90 } : { left: 70, top: 40, right: 70, bottom: 50 }
   const past = at === 'recap' || at === 'memories'
   return (
-    <MapView label="Route of the trip" className="backdrop" corners={cornersOf([...route, ...passing])} padding={20} remember={view} unit={distance}>
+    <MapView label="Route of the trip" className="backdrop" corners={cornersOf([...route, ...passing])} padding={20} remember={view} led unit={distance}>
       <Fit corners={cornersOf([...route, ...passing])} boxes={boxes} room={room} />
       <Route route={past ? route.map((s) => ({ ...s, booked: true })) : route} passing={passing} ways={past ? ways.map((w) => ({ ...w, gap: false })) : ways} lit={ways.some((w) => w.key === lit && w.lines.length) ? lit : null} quiet={notes} />
       {notes && <OverviewNotes trip={trip} free={boxes} />}
@@ -64,7 +64,7 @@ function WorldBackdrop({ at }: { at: Tab | 'trips' | 'settings' }) {
   })
   const corners = cornersOf(spots.map((s) => s.at))
   return (
-    <MapView label="All trips" className="backdrop" corners={corners} padding={60} remember="all trips" unit={data.settings.distance}>
+    <MapView label="All trips" className="backdrop" corners={corners} padding={60} remember="all trips" led unit={data.settings.distance}>
       <Fit corners={corners} boxes={boxes} room={{ left: 90, top: 50, right: 90, bottom: 50 }} closest={6} />
       {at === 'trips' && !narrow && <>
         <Floating free={boxes} notes={spots.map(({ trip, at }): Note => ({

@@ -7,11 +7,12 @@ import { cornersOf, distance, googleMapsLink, height, kindsOf, metersBetween, ne
 import { KIND_LABEL, type FoundPlace, type Item, type Spot, type Trail, type Trip } from '../../../shared/types'
 import { pick, SPOT_CHECKS, spotProblems } from '../../../shared/validate'
 import { planPins } from '../../../shared/where'
-import { useApp, useTime } from '../app-context'
+import { useApp } from '../app-context'
 import { readTrail } from '../map/gpx'
 import { MapView, useMap, viewOf } from '../map/MapView'
-import { Pin, Route, Trails, TypeDot } from '../map/marks'
+import { Pins, Route, Trails, TypeDot, type Pinned } from '../map/marks'
 import { useRoute } from '../map/use-route'
+import { askAgain } from '../parts/ask-again'
 import { Choices, Dialog, Field } from '../parts/controls'
 import { useNarrow } from '../maplook/use-narrow'
 import { nearTrip } from '../parts/near'
@@ -24,8 +25,11 @@ type Fields = Omit<SpotFields, 'type'> & { type: SpotType | '' }
 interface Draft { spot: Spot | null; fields: Fields; trail: Trail | null; check?: boolean }
 /** A thing to do from the calendar, with its place on the map. */
 type Plan = Item & Point
+/** One pin: a saved place or a plan, with what it is in the calendar. */
+interface Pin extends Pinned { id: string; spot?: Spot; plan?: Plan; item?: Item }
 
-const kindsLine = (s: Spot): string => `${SPOT_TYPES[s.type].label}, ${s.kind.toLowerCase()}`
+const kindsLine = ({ type, kind }: Pin): string => (type ? categoryLine(type, kind) : kind)
+const dayLine = (item: Item): string => (item.startDate ? `${weekday(item.startDate)} ${dateNumber(item.startDate)}` : 'without a day')
 const trailLine = (t: Trail, unit: DistanceUnit): string => distance(t.meters, unit) + (t.climb === null ? '' : `, ${height(t.climb, unit)} up`)
 const blank = (at: Point, name = ''): Fields => ({ name, type: '', kind: '', note: '', link: '', lat: at.lat, lon: at.lon, ...guessCategory(name) })
 
@@ -37,21 +41,24 @@ export function TripMap({ trip }: { trip: Trip }) {
   const plans = planPins(data.items.filter((i) => i.tripId === trip.id), spots)
   const [type, setType] = useState<SpotType | 'all'>('all')
   const [sort, setSort] = useState<'type' | 'stop'>('type')
-  const [picked, setPicked] = useState<{ spot: string } | { plan: string } | { stop: string } | null>(null)
+  const [picked, setPicked] = useState<{ pin: string; /** The map goes there and closer, because it was not picked on the map itself. */ closer?: boolean } | { stop: string } | null>(null)
   const [placing, setPlacing] = useState<Placing | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [sending, setSending] = useState<string | null>(null)
 
-  const shown = spots.filter((s) => type === 'all' || s.type === type)
-  const planned = plans.filter((p) => type === 'all' || p.category === type).sort((a, b) => (a.startDate ?? '9').localeCompare(b.startDate ?? '9') || (a.startTime ?? '9').localeCompare(b.startTime ?? '9'))
-  const byName = (a: Spot, b: Spot): number => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)
-  const groups: [title: string, spots: Spot[]][] = (sort === 'type' || !route.length
-    ? SPOT_TYPE_NAMES.map((t): [string, Spot[]] => [SPOT_TYPES[t].label, shown.filter((s) => s.type === t).sort(byName)])
-    : [...new Set(route.map((s) => s.name))].map((name): [string, Spot[]] => [`Near ${name}`, shown.filter((s) => nearest(route, s)?.name === name).sort(byName)])
+  // A saved place and a plan from the calendar stand in the same list, each under its type.
+  const pins: Pin[] = [
+    ...spots.map((s): Pin => ({ id: s.id, name: s.name, type: s.type, kind: s.kind, lat: s.lat, lon: s.lon, spot: s, item: data.items.find((i) => i.id === s.itemId) })),
+    ...plans.map((p): Pin => ({ id: p.id, name: p.title, type: p.category, kind: p.category ? p.subcategory : KIND_LABEL[p.kind], lat: p.lat, lon: p.lon, plan: p, item: p }))
+  ]
+  const shown = pins.filter((p) => type === 'all' || p.type === type)
+  const byKind = (a: Pin, b: Pin): number => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)
+  const groups: [title: string, pins: Pin[]][] = (sort === 'type' || !route.length
+    ? [...SPOT_TYPE_NAMES, '' as const].map((t): [string, Pin[]] => [t ? SPOT_TYPES[t].label : 'Without a type', shown.filter((p) => p.type === t).sort(byKind)])
+    : [...new Set(route.map((s) => s.name))].map((name): [string, Pin[]] => [`Near ${name}`, shown.filter((p) => nearest(route, p)?.name === name).sort(byKind)])
   ).filter(([, l]) => l.length)
-  const spot = picked && 'spot' in picked ? shown.find((s) => s.id === picked.spot) : undefined
+  const pin = picked && 'pin' in picked ? shown.find((p) => p.id === picked.pin) : undefined
   const stop = picked && 'stop' in picked ? route.find((s) => s.name === picked.stop) : undefined
-  const plan = picked && 'plan' in picked ? planned.find((p) => p.id === picked.plan) : undefined
   const all = [...route, ...passing, ...spots, ...plans]
   const near = nearTrip(data, trip)
   // In the Map look the list lies on the map.
@@ -88,10 +95,10 @@ export function TripMap({ trip }: { trip: Trip }) {
       setDraft({ spot: null, fields: { ...blank(at, found?.name), ...kind, link: found?.link ?? '' }, trail: null, check: found?.check })
     } else if (placing.for === 'spot') {
       await moveSpot(placing.spot, at)
-      setPicked({ spot: placing.spot.id })
+      setPicked({ pin: placing.spot.id, closer: true })
     } else if (placing.for === 'plan') {
       await movePlan(placing.plan, at)
-      setPicked({ plan: placing.plan.id })
+      setPicked({ pin: placing.plan.id, closer: true })
     } else await moveStop(placing.name, at)
   }
   const remove = async (s: Spot): Promise<void> => {
@@ -106,31 +113,22 @@ export function TripMap({ trip }: { trip: Trip }) {
       onTrail={(name, trail, start) => { setPlacing(null); setDraft({ spot: null, fields: { ...blank(start, name), type: 'nature', kind: 'Hike' }, trail }) }} /> : (
       <Side card className="spots" label="Saved places">
         <header>
-          <h2>{spots.length === 1 ? '1 saved place' : spots.length ? `${spots.length} saved places` : 'Saved places'}</h2>
-          {spots.length > 0 && route.length > 0 && <Choices label="Sort by" options={[['type', 'By type'], ['stop', 'By stop']]} value={sort} onPick={setSort} />}
+          <h2>{pins.length === 1 ? '1 saved place' : pins.length ? `${pins.length} saved places` : 'Saved places'}</h2>
+          {pins.length > 0 && route.length > 0 && <Choices label="Sort by" options={[['type', 'By type'], ['stop', 'By stop']]} value={sort} onPick={setSort} />}
         </header>
         <div className="scroll">
-          {!spots.length && !plans.length && <p className="none">Nothing saved yet.</p>}
+          {!pins.length && <p className="none">Nothing saved yet.</p>}
           {groups.map(([title, places]) => (
             <section key={title}>
               <h3>{title} <span>{places.length}</span></h3>
-              {places.map((s) => (
-                <button key={s.id} className="spot" aria-pressed={s === spot} onClick={() => setPicked({ spot: s.id })}>
-                  <TypeDot type={s.type} />
-                  <span><b>{s.name}</b><small>{sort === 'type' ? s.kind : kindsLine(s)}</small></span>
+              {places.map((p) => (
+                <button key={p.id} className="spot" aria-pressed={p === pin} onClick={() => setPicked({ pin: p.id, closer: true })}>
+                  <TypeDot type={p.type} />
+                  <span><b>{p.name}</b><small className="num">{[sort === 'type' ? p.kind : kindsLine(p), p.item && dayLine(p.item)].filter(Boolean).join(', ')}</small></span>
                 </button>
               ))}
             </section>
           ))}
-          {planned.length > 0 && <section>
-            <h3>In the calendar <span>{planned.length}</span></h3>
-            {planned.map((p) => (
-              <button key={p.id} className="spot" aria-pressed={p === plan} onClick={() => setPicked({ plan: p.id })}>
-                <TypeDot type={p.category} />
-                <span><b>{p.title}</b><small>{[p.startDate ? `${weekday(p.startDate)} ${dateNumber(p.startDate)}` : 'Without a day', p.subcategory && p.subcategory !== 'Other' ? p.subcategory : p.category && SPOT_TYPES[p.category].label].filter(Boolean).join(', ')}</small></span>
-              </button>
-            ))}
-          </section>}
           {missing.length > 0 && <section>
             <h3>Not on the map yet</h3>
             {missing.map((name) => <div className="lost" key={name}><b>{name}</b><button className="link-button" onClick={() => setPlacing({ for: 'stop', name })}>Show where it is</button></div>)}
@@ -138,7 +136,7 @@ export function TripMap({ trip }: { trip: Trip }) {
         </div>
         <footer>
           <button className="main-button" onClick={() => { setPlacing({ for: 'new' }); setPicked(null) }}>Add a place</button>
-          {spots.length + plans.length > 0 && <button className="plain-button" onClick={() => void act('exportMap', trip.id).then((r) => r?.value && setSending(r.value))}>Send to Google Maps</button>}
+          {pins.length > 0 && <button className="plain-button" onClick={() => void act('exportMap', trip.id).then((r) => r?.value && setSending(r.value))}>Send to Google Maps</button>}
         </footer>
       </Side>
     )}
@@ -146,18 +144,20 @@ export function TripMap({ trip }: { trip: Trip }) {
     <MapView label={`Map of ${trip.name}`} className={placing ? 'placing' : ''} corners={corners} padding={{ top: onMap ? 150 : 90, bottom: 60, left: beside + 60, right: 80 }} remember={trip.id} unit={unit}
       onClick={(at) => (placing ? void place(at) : setPicked(null))}
       over={<>
-        {spots.length + plans.length > 0 && !placing && (
+        {pins.length > 0 && !placing && (
           <div className="map-types" role="group" aria-label="Show">
-            {(['all', ...SPOT_TYPE_NAMES] as const).filter((t) => t === 'all' || spots.some((s) => s.type === t) || plans.some((p) => p.category === t)).map((t) => (
+            {(['all', ...SPOT_TYPE_NAMES] as const).filter((t) => t === 'all' || pins.some((p) => p.type === t)).map((t) => (
               <button key={t} className={t === type ? 'main-button' : 'plain-button'} aria-pressed={t === type} onClick={() => setType(t)}>
                 {t !== 'all' && <i style={{ background: SPOT_COLORS[t] }} />}{t === 'all' ? 'All' : SPOT_TYPES[t].label}
               </button>
             ))}
           </div>
         )}
-        {spot && !placing && <SpotCard spot={spot} near={nearest(route, spot)} unit={unit} item={data.items.find((i) => i.id === spot.itemId)} onClose={() => setPicked(null)} onItem={toItem}
-          onEdit={() => setDraft({ spot, fields: pick(spot, SPOT_CHECKS) as unknown as SpotFields, trail: spot.trail })} onMove={() => setPlacing({ for: 'spot', spot })} onDay={() => putOnDay(spot)} onRemove={() => void remove(spot)} />}
-        {plan && !placing && <PlanCard plan={plan} near={nearest(route, plan)} unit={unit} onClose={() => setPicked(null)} onOpen={() => toItem(plan.id)} onMove={() => setPlacing({ for: 'plan', plan })} onHide={() => void hidePlan(plan)} />}
+        {pin && !placing && <PinCard key={pin.id} pin={pin} near={nearest(route, pin)} unit={unit} onClose={() => setPicked(null)} onItem={toItem}
+          {...(pin.spot ? {
+            onEdit: () => setDraft({ spot: pin.spot!, fields: pick(pin.spot!, SPOT_CHECKS) as unknown as SpotFields, trail: pin.spot!.trail }),
+            onMove: () => setPlacing({ for: 'spot', spot: pin.spot! }), onDay: () => putOnDay(pin.spot!), onRemove: () => void remove(pin.spot!)
+          } : { onEdit: () => editItem(trip, pin.plan!), onMove: () => setPlacing({ for: 'plan', plan: pin.plan! }), onRemove: () => void hidePlan(pin.plan!) })} />}
         {stop && !placing && (
           <section className="card spot-card" aria-label={stop.name}>
             <button className="icon-button close" aria-label="Close" onClick={() => setPicked(null)}>✕</button>
@@ -170,24 +170,36 @@ export function TripMap({ trip }: { trip: Trip }) {
           </section>
         )}
       </>}>
-      <Trails spots={shown} />
+      <Trails spots={shown.flatMap((p) => p.spot ?? [])} />
       <Route route={route} passing={passing} ways={ways} onPick={(name) => setPicked({ stop: name })} onDrop={(name, at) => void moveStop(name, at)} />
-      {shown.map((s) => <Pin key={s.id} spot={s} picked={s === spot} onPick={() => setPicked({ spot: s.id })} onDrop={(at) => void moveSpot(s, at)} />)}
-      {planned.map((p) => <Pin key={p.id} spot={{ name: p.title, type: p.category, kind: p.subcategory, lat: p.lat, lon: p.lon }} picked={p === plan} onPick={() => setPicked({ plan: p.id })} onDrop={(at) => void movePlan(p, at)} />)}
-      <Follow at={spot ?? plan ?? null} from={beside} />
+      <Pins spots={shown} picked={pin?.id ?? null} onPick={(p) => setPicked({ pin: p.id })} onDrop={(p, at) => void (p.spot ? moveSpot(p.spot, at) : movePlan(p.plan!, at))} />
+      <Follow pin={pin ?? null} closer={picked !== null && 'pin' in picked && picked.closer === true} picked={picked} from={beside} />
     </MapView>
 
-    {draft && <SpotForm trip={trip} draft={draft} onClose={() => setDraft(null)} onSaved={(id) => { setDraft(null); setType('all'); setPicked({ spot: id }) }} />}
+    {draft && <SpotForm trip={trip} draft={draft} onClose={() => setDraft(null)} onSaved={(id) => { setDraft(null); setType('all'); setPicked({ pin: id, closer: true }) }} />}
     {sending && <SendSteps file={sending} onClose={() => setSending(null)} />}
   </>
 }
 
+/** How close the map goes to a place that was picked in the list, found or added: near enough to see the streets around it. */
+const CLOSE = 13.5
+
 /** Brings the picked place into view, clear of its own card and the buttons. */
-function Follow({ at, from }: { at: (Point & { id: string }) | null; from: number }) {
+function Follow({ pin, closer, picked, from }: { pin: Pin | null; closer: boolean; picked: unknown; from: number }) {
   const map = useMap()
-  const id = at?.id
   useEffect(() => {
+    const at = pin
     if (!at) return
+    const trail = at.spot?.trail
+    if (closer && trail) {
+      const corners = cornersOf(trail.lines.flat().map(([lon, lat]) => ({ lon, lat })))
+      if (corners) map.fitBounds(corners, { padding: { top: 140, bottom: 80, left: from + 380, right: 90 }, maxZoom: 14, duration: 600 })
+      return
+    }
+    if (closer && map.getZoom() < CLOSE - 1) {
+      map.easeTo({ center: [at.lon, at.lat], zoom: CLOSE, offset: [from / 2 + Math.min(120, map.getContainer().clientWidth * 0.1), -40], duration: 700 })
+      return
+    }
     const { x, y } = map.project([at.lon, at.lat])
     const { clientWidth: w, clientHeight: h } = map.getContainer()
     const covered = x < from + 380 && y > h - 300
@@ -195,50 +207,32 @@ function Follow({ at, from }: { at: (Point & { id: string }) | null; from: numbe
     map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 9), offset: [from / 2 + Math.min(120, w * 0.1), -40], duration: 500 })
     // Only a new choice moves the map.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, id])
+  }, [map, picked])
   return null
 }
 
-function SpotCard({ spot, near, unit, item, onClose, onItem, onEdit, onMove, onDay, onRemove }: {
-  spot: Spot; near: RouteStop | undefined; unit: DistanceUnit; item: Item | undefined
-  onClose: () => void; onItem: (id: string) => void; onEdit: () => void; onMove: () => void; onDay: () => void; onRemove: () => void
+function PinCard({ pin, near, unit, onClose, onItem, onEdit, onMove, onDay, onRemove }: {
+  pin: Pin; near: RouteStop | undefined; unit: DistanceUnit
+  onClose: () => void; onItem: (id: string) => void; onEdit: () => void; onMove: () => void; onDay?: () => void; onRemove: () => void
 }) {
   const { act } = useApp()
+  const { spot, plan, item } = pin
+  const note = spot ? spot.note : plan!.info, link = spot ? spot.link : plan!.link
   return (
-    <section className="card spot-card" aria-label={spot.name}>
+    <section className="card spot-card" aria-label={pin.name}>
       <button className="icon-button close" aria-label="Close" onClick={onClose}>✕</button>
-      <h2>{spot.name}</h2>
-      <div className="soft">{kindsLine(spot)}{near && `, ${distance(metersBetween(near, spot), unit)} from ${near.name}`}</div>
-      {spot.note && <p className="note">{spot.note}</p>}
-      {spot.trail && <p><b>Trail:</b> {trailLine(spot.trail, unit)}</p>}
-      <p>{item ? <button className="link-button" onClick={() => onItem(item.id)}>{item.startDate ? `In the calendar, ${weekday(item.startDate)} ${dateNumber(item.startDate)}` : 'In the calendar, without a day'}</button>
+      <h2>{pin.name}</h2>
+      <div className="soft">{kindsLine(pin)}{near && `, ${distance(metersBetween(near, pin), unit)} from ${near.name}`}</div>
+      {note && <p className="note">{note}</p>}
+      {spot?.trail && <p><b>Trail:</b> {trailLine(spot.trail, unit)}</p>}
+      <p className="num">{item ? <button className="link-button" onClick={() => onItem(item.id)}>In the calendar, {dayLine(item)}{item.startTime && `, ${item.startTime}`}</button>
         : <button className="link-button" onClick={onDay}>Put it on a day</button>}</p>
       <div className="row">
         <button className="link-button" onClick={onEdit}>Edit</button>
         <button className="link-button" onClick={onMove}>Move it</button>
-        {spot.link && <button className="link-button" onClick={() => void act('openLink', spot.link)}>Open its page</button>}
-        <button className="link-button" onClick={() => void act('openLink', googleMapsLink(spot))}>Open in Google Maps</button>
-        <button className="link-button" onClick={onRemove}>Remove</button>
-      </div>
-    </section>
-  )
-}
-
-function PlanCard({ plan, near, unit, onClose, onOpen, onMove, onHide }: {
-  plan: Plan; near: RouteStop | undefined; unit: DistanceUnit; onClose: () => void; onOpen: () => void; onMove: () => void; onHide: () => void
-}) {
-  const { act } = useApp()
-  const time = useTime()
-  return (
-    <section className="card spot-card" aria-label={plan.title}>
-      <button className="icon-button close" aria-label="Close" onClick={onClose}>✕</button>
-      <h2>{plan.title}</h2>
-      <div className="soft">{categoryLine(plan.category, plan.subcategory) || KIND_LABEL[plan.kind]}{near && `, ${distance(metersBetween(near, plan), unit)} from ${near.name}`}</div>
-      <p className="num"><button className="link-button" onClick={onOpen}>{plan.startDate ? `In the calendar, ${weekday(plan.startDate)} ${dateNumber(plan.startDate)}${plan.startTime ? `, ${time(plan.startTime)}` : ''}` : 'In the calendar, without a day'}</button></p>
-      <div className="row">
-        <button className="link-button" onClick={onMove}>Move it</button>
-        <button className="link-button" onClick={() => void act('openLink', googleMapsLink(plan))}>Open in Google Maps</button>
-        <button className="link-button" onClick={onHide}>Take off the map</button>
+        {link && <button className="link-button" onClick={() => void act('openLink', link)}>Open its page</button>}
+        <button className="link-button" onClick={() => void act('openLink', googleMapsLink(pin))}>Open in Google Maps</button>
+        <button className="link-button" onClick={onRemove}>{spot ? 'Remove' : 'Take off the map'}</button>
       </div>
     </section>
   )
@@ -269,12 +263,10 @@ function Finder({ placing, near, stays, view, unit, onCancel, onFound, onTrail }
       return () => { old = true }
     }
     // Waits until the person stops typing, so the free search service isn't asked for every letter.
-    const timer = setTimeout(() => void window.planner.call('searchPlaces', words, near, view()).then((r) => {
-      if (old) return
+    return askAgain(() => window.planner.call('searchPlaces', words, near, view()), (r) => {
       setFound(r.ok ? r.value : null)
-      if (!r.ok) setError(r.error)
-    }), 400)
-    return () => { old = true; clearTimeout(timer) }
+      setError(r.ok ? '' : `${r.error} You can also click the spot on the map.`)
+    }, 400)
   }, [words, link])
   const away = (f: FoundPlace): string => {
     const stop = nearest(stays, f)
@@ -348,7 +340,7 @@ function SpotForm({ trip, draft, onClose, onSaved }: { trip: Trip; draft: Draft;
     onSaved(spot.id)
   }
   return (
-    <Dialog title={spot ? `Edit ${spot.name}` : 'Add a place'} onClose={onClose} onSubmit={() => void save()} footer={<>
+    <Dialog title={spot ? `Edit ${spot.name}` : 'Add a place'} onClose={onClose} onSubmit={save} footer={<>
       <button className="main-button">{spot ? 'Save' : 'Add to the map'}</button>
       <button type="button" className="plain-button" onClick={onClose}>Cancel</button>
       {error && <p className="warn" role="alert" style={{ flexBasis: '100%' }}>{error}</p>}

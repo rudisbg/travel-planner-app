@@ -1,6 +1,6 @@
 // Drives the built app the way a person would. Run with: npm run test:app
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -51,6 +51,8 @@ const listen = () => {
 listen()
 page.setDefaultTimeout(15_000)
 const button = (name, exact = true) => page.getByRole('button', { name, exact })
+/** A place in the list of the map. On the map itself it can be part of a number. */
+const inList = (name) => page.locator('.spots .spot', { hasText: name })
 const year = new Date().getFullYear() + 1
 
 await step('starts empty', async () => {
@@ -71,7 +73,7 @@ await step('starts a trip', async () => {
   await page.getByLabel('First day').pressSequentially(`1206${year}`)
   assert.equal(await page.getByLabel('First day').inputValue(), `12/06/${year}`)
   assert.equal(await page.getByLabel('Last day').inputValue(), `12/06/${year}`)
-  await page.getByLabel('Last day').fill('19/06')
+  await page.getByLabel('Last day').fill('19/')
   await button('Start planning').click()
   assert(await page.getByRole('dialog').isVisible(), 'a half-typed date is not saved')
   await page.getByLabel('Last day').fill(`19/06/${year}`)
@@ -293,6 +295,8 @@ await step('saves places on the map', async () => {
   await form.getByRole('button', { name: 'Add to the map' }).click()
   await map.getByRole('button', { name: 'Cinnamon buns, Café' }).waitFor()
   await button('Close').click()
+  // A new place is shown from close by.
+  await page.waitForTimeout(1200)
   // A pin can be dragged to another spot.
   const pin = await map.getByRole('button', { name: 'Cinnamon buns, Café' }).boundingBox()
   await page.mouse.move(pin.x + 20, pin.y + 20)
@@ -307,7 +311,7 @@ await step('saves places on the map', async () => {
   await button('Add a place').click()
   await page.getByLabel('Trail file').setInputFiles(gpx)
   assert.equal(await form.getByLabel('Name').inputValue(), 'Ridge path')
-  await form.getByText('7.9 km, 590 m up').waitFor()
+  await form.getByText('7,9 km, 590 m up').waitFor()
   await form.getByRole('button', { name: 'Add to the map' }).click()
   await page.getByText('2 saved places').waitFor()
   await button('Put it on a day').click()
@@ -340,10 +344,10 @@ await step('shows prices, dates and distances the chosen way', async () => {
   await page.locator('.sums').getByText(/US\$\d|2 prices left out, no exchange rate yet/).first().waitFor()
   await button('Calendar').click()
   await button('Flight from Riga to Oslo, 10:40').click()
-  await page.getByText(/^(€95 per person|US\$\d+(\.\d\d)? per person)/).waitFor()
+  await page.getByText(/^(€95 per person|US\$\d+(,\d\d)? per person)/).waitFor()
   await button('Map').click()
-  await button('Ridge path, Hike').click()
-  await page.getByText('4.9 miles, 1,936 ft up').waitFor()
+  await inList('Ridge path').click()
+  await page.getByText(/4,9 miles, 1\s936 ft up/).waitFor()
   await button('Settings').click()
   await page.getByLabel('Currency').selectOption('EUR')
   await button('31/12/2027').click()
@@ -394,8 +398,18 @@ await step('backs up and restores', async () => {
   await button('Remove this trip').click()
   await button('Remove the trip').click()
   await page.getByText('Where to first?').waitFor()
-  await answerDialogs(join(folder, readdirSync(folder)[0]), null)
+  // A backup of a newer version is refused, and nothing changes.
+  const good = join(folder, readdirSync(folder)[0]), newer = join(home, 'newer backup')
+  cpSync(good, newer, { recursive: true })
+  const later = new DatabaseSync(join(newer, 'trips.db'))
+  later.exec('PRAGMA user_version = 999')
+  later.close()
+  await answerDialogs(newer, null)
   await button('Settings').click()
+  await button('Restore').click()
+  await button('Choose the backup').click()
+  await page.getByText(/newer version/).waitFor()
+  await answerDialogs(good, null)
   await button('Restore').click()
   await button('Choose the backup').click()
   await button('Home').click()
@@ -484,6 +498,127 @@ await step('sorts and drags what has no time', async () => {
   await shot('10-order')
 })
 
+await step('asks before it throws away what was typed, and saves once', async () => {
+  await button('Add with details').click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Name').fill('Lighthouse visit')
+  await page.keyboard.press('Escape')
+  await form.getByText('Discard what you filled in?').waitFor()
+  await button('Keep writing').click()
+  assert.equal(await form.getByLabel('Name').inputValue(), 'Lighthouse visit')
+  // Nothing is filled in while the time is typed, and a second try replaces the first.
+  const time = form.getByLabel('Time', { exact: true })
+  await time.pressSequentially('16')
+  assert.equal(await time.inputValue(), '16')
+  await time.press('Tab')
+  assert.equal(await time.inputValue(), '16:00')
+  await time.click()
+  await page.keyboard.type('1730')
+  await page.keyboard.press('Tab')
+  assert.equal(await time.inputValue(), '17:30')
+  await time.fill('25:99')
+  await time.press('Tab')
+  await form.getByText('Write the time as 19:30.').waitFor()
+  await time.fill('9.15')
+  await form.getByLabel('Day', { exact: true }).fill('6 may')
+  await form.getByLabel('Day', { exact: true }).press('Tab')
+  assert.equal(await form.getByLabel('Day', { exact: true }).inputValue(), `06/05/${year}`)
+  await form.getByLabel('Price', { exact: true }).fill('19.5')
+  await form.getByLabel('Price', { exact: true }).press('Tab')
+  assert.equal(await form.getByLabel('Price', { exact: true }).inputValue(), '19,50')
+  await form.getByRole('button', { name: 'Add to the trip' }).dblclick()
+  await form.waitFor({ state: 'detached' })
+  await page.locator('[data-box]', { hasText: 'Lighthouse visit' }).waitFor()
+  assert.equal(await page.locator('[data-box]', { hasText: 'Lighthouse visit' }).count(), 1)
+  await page.getByText('€19,50', { exact: true }).waitFor()
+})
+
+await step('moves a trip with everything in it', async () => {
+  await button('Edit trip').click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('People going').fill('')
+  await button('Save').click()
+  await page.getByRole('alert').getByText('Say how many people are going.').waitFor()
+  await form.getByLabel('People going').fill('2')
+  // A photo that was only looked at is not kept.
+  await form.getByRole('button', { name: /^(?!Your own|The photo|Use).*$/, pressed: false }).filter({ has: page.locator('img') }).first().click()
+  await button('Cancel').click()
+  await button('Edit trip').click()
+  await form.getByLabel('First day').fill(`11/05/${year}`)
+  await form.getByLabel('Last day').fill(`14/05/${year}`)
+  await button('Save').click()
+  // The second half of a double click on Save is not an answer to this, so a very quick one is ignored.
+  await button('Move it along').waitFor()
+  await page.waitForTimeout(400)
+  await button('Move it along').click()
+  await page.locator(`[data-day="${year}-05-12"] [data-box]`, { hasText: 'Boat tour' }).waitFor()
+  await button('Undo').click()
+  await page.locator(`[data-day="${year}-05-05"] [data-box]`, { hasText: 'Boat tour' }).waitFor()
+})
+
+await step('shows all travel and stays on the part you opened', async () => {
+  const box = page.getByLabel('Add something in one sentence')
+  await box.fill('train porto to braga may 6 9:39 €12')
+  await box.press('Enter')
+  await page.getByText('Train to Braga added on').or(page.getByText(/^Train .*added on/)).first().waitFor()
+  await page.getByRole('navigation').getByRole('button', { name: 'Transport', exact: true }).click()
+  await page.getByRole('region', { name: 'Other travel' }).getByText('€12', { exact: true }).waitFor()
+  // Choosing something for the first gap does not open the next one.
+  await button('Choose how to get there').click()
+  await page.getByRole('group', { name: 'Ways to travel' }).getByRole('button', { name: 'Bus' }).click()
+  await page.getByLabel('Arrives').waitFor()
+  await page.getByRole('heading', { name: /^Getting to Harbour days/ }).waitFor()
+})
+
+await step('keeps pins that lie together apart, and plans under their type', async () => {
+  const call = (...args) => page.evaluate((a) => window.planner.call(...a), args)
+  const { value } = await call('load')
+  const trip = value.trips.find((t) => t.name === 'Harbour days')
+  const concert = value.items.find((i) => i.title === 'Harbour concert')
+  await call('changeItem', concert.id, { lat: 41.1405, lon: -8.6115, pin: 'you', category: 'entertainment', subcategory: 'Concert' })
+  for (const name of ['Fish grill', 'Wine bar']) await call('addSpot', trip.id, { name, type: 'food', kind: 'Restaurant', lat: 41.1405, lon: -8.6135, note: '', link: '' }, null)
+  await call('addSpot', trip.id, { name: 'Far beach', type: 'swimming', kind: 'Beach', lat: 40.2, lon: -8.88, note: '', link: '' }, null)
+  await page.getByRole('navigation').getByRole('button', { name: 'Map', exact: true }).click()
+  const map = page.getByRole('group', { name: 'Map of Harbour days' })
+  await map.getByRole('button', { name: /^3 places close together/ }).click()
+  await page.waitForTimeout(1200)
+  // The two in the same spot fan out, and the concert has its own pin.
+  await map.getByRole('button', { name: /^2 places close together/ }).click()
+  await map.getByRole('button', { name: 'Fish grill, Restaurant' }).click()
+  await page.getByRole('region', { name: 'Fish grill' }).waitFor()
+  assert.equal(await page.getByText('In the calendar', { exact: true }).count(), 0)
+  await page.locator('.spots section', { hasText: 'Entertainment' }).locator('.spot', { hasText: 'Harbour concert' }).click()
+  const card = page.getByRole('region', { name: 'Harbour concert' })
+  await card.getByRole('button', { name: 'Edit' }).click()
+  await page.getByRole('dialog').getByLabel('Name').fill('Harbour gig')
+  await button('Save').click()
+  await inList('Harbour gig').waitFor()
+  await shot('10-pins')
+  // The page fits the window, however low that is and however long the name on top.
+  await call('changeTrip', trip.id, { name: 'Harbour days with a name that is far too long for one line of the window' })
+  for (const [width, height] of [[1300, 700], [1000, 640], [800, 560]]) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(200)
+    const over = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+    assert(over <= 0, `the map page is ${over} pixels too high at ${width} x ${height}`)
+    assert((await button('Send to Google Maps').boundingBox()).y < height)
+  }
+  await call('changeTrip', trip.id, { name: 'Harbour days' })
+  await page.setViewportSize({ width: 1280, height: 874 })
+})
+
+await step('finds towns without internet and says what is wrong', async () => {
+  const internet = (offline) => app.evaluate(({ session }, off) => { session.defaultSession.enableNetworkEmulation({ offline: off }) }, offline)
+  await internet(true)
+  await button('Add a place').click()
+  await page.getByLabel('Find it by name').fill('Lisbon')
+  await page.locator('.spots .spot', { hasText: 'Portugal' }).first().waitFor()
+  await page.getByLabel('Find it by name').fill('Qwertyville')
+  await page.getByText(/tr(ies|ying) (again|by itself)/).waitFor({ timeout: 25_000 })
+  await internet(false)
+  await button('Cancel').click()
+})
+
 await step('adds every sample trip', async () => {
   await button('Settings').click()
   await button('Add all of them').click()
@@ -498,7 +633,7 @@ await step('adds every sample trip', async () => {
   await button('Calendar').click()
   await shot('11-month-calendar')
   await button('Map').click()
-  await button('Himeji castle, Castle').click()
+  await inList('Himeji castle').click()
   await page.waitForTimeout(3000)
   await shot('11-month-map')
   await button('Stays').click()
@@ -575,6 +710,15 @@ await step('wears another look and colour', async () => {
   await tab('Calendar')
   await button('10:00 Waterfall trail').click()
   await page.locator('.beside').getByRole('heading', { name: 'Waterfall trail' }).waitFor()
+  // The details stay clear of the calendar.
+  const box = (selector) => page.locator(selector).first().boundingBox()
+  for (const [width, height] of [[1280, 874], [1000, 640]]) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(300)
+    const card = await box('.beside'), sheet = await box('.sheet')
+    assert(card.y + card.height <= sheet.y, `the details cover the calendar at ${width} x ${height}`)
+  }
+  await page.setViewportSize({ width: 1280, height: 874 })
   await seen('calendar')
   await tab('Stays')
   await button('Pick Fjord cabin').waitFor()
@@ -583,7 +727,7 @@ await step('wears another look and colour', async () => {
   await button('Choose how to get there').waitFor()
   await seen('transport')
   await tab('Map')
-  await button('Mount Fløyen, Viewpoint').click()
+  await inList('Mount Fløyen').click()
   await seen('map')
   await button('Home').click()
   await button('Lisbon last season (sample)').click()
@@ -595,11 +739,25 @@ await step('wears another look and colour', async () => {
   await page.locator('[data-box]', { hasText: 'Postcards' }).dragTo(page.locator(`[data-day="${year}-05-06"]`))
   await page.locator(`[data-day="${year}-05-06"] [data-box]`, { hasText: 'Postcards' }).waitFor()
   await seen('dragged')
+  // What is added late in the evening comes into view.
+  await page.setViewportSize({ width: 1000, height: 640 })
+  for (const text of ['swim may 5 6:00', 'late show may 5 23:00']) {
+    await page.getByLabel('Add something in one sentence').fill(text)
+    await page.getByLabel('Add something in one sentence').press('Enter')
+    await page.getByText(/ added on /).waitFor()
+    await page.waitForFunction(() => !document.querySelector('#quick').value)
+  }
+  await page.waitForTimeout(400)
+  const late = await box('[data-box][title*="Late show"]'), hours = await box('.sheet-hours')
+  assert(late.y >= hours.y && late.y + late.height <= hours.y + hours.height + 1, 'the late show is out of view')
+  await page.setViewportSize({ width: 1280, height: 874 })
   await button('Home').click()
   await button('Lisbon last season (sample)').click()
   await button('Edit trip').click()
   await page.getByRole('region', { name: 'Sintra' }).waitFor()
-  // It is still there after a restart, from the first moment.
+  // It is still there after a restart, from the first moment, and so is the window.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 40, y: 30, width: 900, height: 600 }))
+  await page.waitForTimeout(500)
   await app.close()
   app = await launch()
   page = await app.firstWindow()
@@ -607,6 +765,8 @@ await step('wears another look and colour', async () => {
   listen()
   await page.locator('.map-look').waitFor()
   assert.deepEqual(await worn(), ['map', 'terracotta'])
+  assert.deepEqual(await app.evaluate(({ BrowserWindow }) => { const { width, height } = BrowserWindow.getAllWindows()[0].getNormalBounds(); return [width, height] }), [900, 600])
+  await page.setViewportSize({ width: 1280, height: 874 })
   await button('Settings').click()
   await page.getByRole('button', { name: 'Classic Boxes on a coloured page' }).click()
   await button('Sage').click()

@@ -3,11 +3,11 @@ import { longDay, shortDay } from '../../../shared/dates'
 import { money } from '../../../shared/money'
 import { cornersOf, distance, sameName } from '../../../shared/spots'
 import {
-  NO_TRANSPORT, blankRental, daysIn, legCost, legItem, needsBooking, openRentals, partTitle, partsOf, pickedOffer, rentalSpan, timingOf, transportCost, wayName, WAYS, WAY_LABEL,
+  NO_TRANSPORT, blankRental, daysIn, legCost, legItem, needsBooking, openRentals, otherTravel, partTitle, partsOf, pickedOffer, rentalSpan, timingOf, transportCost, wayName, WAYS, WAY_LABEL,
   type Leg, type Part, type Transport as Plan, type Way
 } from '../../../shared/transport'
 import type { Item, Trip } from '../../../shared/types'
-import { useApp, useExchange, useTime } from '../app-context'
+import { useApp, useExchange } from '../app-context'
 import { MapView } from '../map/MapView'
 import { Route } from '../map/marks'
 import { howLong, useRoute, type MapWay, type TripRoute } from '../map/use-route'
@@ -59,10 +59,14 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
   const editing: Editing = { trip, plan, parts, change, latest }
   const show = (open: Open, withMenu = false): void => { lastOpen.set(trip.id, open); setChosen(open); setMenu(withMenu) }
   const city = chosen && 'city' in chosen ? list.find((s) => sameName(s.name, chosen.city))?.name : undefined
-  const part = city ? undefined : parts.find((p) => chosen && 'part' in chosen && p.key === chosen.part) ?? parts.find((p) => p.state === 'gap') ?? parts.find((p) => p.state === 'picked') ?? parts[0]!
+  // What opens by itself stays open while it is being filled in, instead of moving on to the next gap.
+  const [first] = useState(() => (parts.find((p) => p.state === 'gap') ?? parts.find((p) => p.state === 'picked') ?? parts[0]!).key)
+  const open = chosen && 'part' in chosen ? chosen.part : first
+  const part = city ? undefined : parts.find((p) => p.key === open) ?? parts.find((p) => p.state === 'gap') ?? parts[0]!
+  const other = otherTravel(items, parts)
   const gaps = parts.filter((p) => p.state === 'gap').length
   const waiting = parts.filter((p) => p.state === 'picked').length
-  const cost = transportCost(trip, list, parts, plan, ex)
+  const cost = transportCost(trip, list, parts, plan, ex, other)
   useLight(part?.key ?? null)
   const showPart = (p: Part): void => show({ part: p.key }, p.state === 'gap')
 
@@ -118,6 +122,10 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
           {part && <PartCard key={part.key} part={part} editing={editing} menu={menu} onMenu={setMenu} />}
           {part?.rental && <RentalCard key={part.rental.id} rental={part.rental} editing={editing} />}
           {city && <CityCard key={city} city={city} days={daysIn(list, city)} tickets={plan.tickets.find((t) => sameName(t.city, city)) ?? blankCity(city, ex.currency)} editing={editing} />}
+          {other.length > 0 && <section className="card other-travel" aria-label="Other travel">
+            <h2>Other travel</h2>
+            {other.map((i) => <InCalendar key={i.id} item={i} part={null} editing={editing} />)}
+          </section>}
         </div>
       </div>
       {large && <LargeMap found={found} parts={parts} open={part?.key} onPart={(p) => show({ part: p.key })} onClose={() => setLarge(false)} />}
@@ -174,15 +182,14 @@ export const partName = (part: Part): string => {
 }
 
 function PartButton({ part, way, plan, parts, on, onOpen }: { part: Part; way: MapWay | undefined; plan: Plan; parts: Part[]; on: boolean; onOpen: () => void }) {
-  const time = useTime()
   const { distance: unit } = useApp().data.settings
   const { startDate, startTime, endTime } = timingOf(part)
   const span = part.rental && part.state !== 'booked' ? rentalSpan(part.rental, parts) : null
   const rental = part.rental
   const facts = [
     longDay(startTime ? startDate : part.day), way?.meters ? distance(way.meters, unit).replace(' ', '\u00a0') : '',
-    rental && span ? [span.parts[0]!.key === part.key && rental.startTime && `pick up ${time(rental.startTime)}`, span.parts.at(-1)!.key === part.key && rental.endTime && `drop off ${time(rental.endTime)}`].filter(Boolean).join(', ')
-      : startTime ? (endTime ? `${time(startTime)} to ${time(endTime)}` : time(startTime)) : ''
+    rental && span ? [span.parts[0]!.key === part.key && rental.startTime && `pick up ${rental.startTime}`, span.parts.at(-1)!.key === part.key && rental.endTime && `drop off ${rental.endTime}`].filter(Boolean).join(', ')
+      : startTime ? (endTime ? `${startTime} to ${endTime}` : startTime) : ''
   ].filter(Boolean).join(', ')
   const picking = part.state === 'picked' && rental && !pickedOffer(plan.rentals.find((r) => r.id === rental.id) ?? null)
   return (
@@ -284,10 +291,16 @@ function LegForm({ part, leg, editing: { trip, change, latest } }: { part: Part;
       say({ text: `${wayName(part)} is booked and in the calendar.`, undo: () => void act('unbookTransport', trip.id, leg.id) })
     }
   }
+  const keepCompany = (): void => { const { company } = readQuick(quick); if (company && company !== leg.company) set({ company }) }
   const example = needsBooking(leg.way) ? `${WAY_LABEL[leg.way].split(' ')[0]!.toLowerCase()} 10:05 to 11:20 €7` : '10:05 to 11:20'
   return <>
     <label><span className="label">Type it in one go</span>
-      <input className="quick-line" value={quick} placeholder={example} onChange={(e) => { setQuick(e.target.value); const read = readQuick(e.target.value); if (Object.keys(read).length) set(read) }} />
+      <input className="quick-line" value={quick} placeholder={example} onChange={(e) => {
+        setQuick(e.target.value)
+        // The company is only known once the last word is whole.
+        const { company: _, ...read } = readQuick(e.target.value)
+        if (Object.keys(read).length) set(read)
+      }} onBlur={keepCompany} onKeyDown={(e) => { if (e.key === 'Enter') keepCompany() }} />
     </label>
     <div className="auto-form">
       {leg.way === 'other' && <TextField label="What is it" value={leg.name} placeholder="Cable car" onSave={(name) => set({ name })} />}
@@ -312,14 +325,13 @@ function LegForm({ part, leg, editing: { trip, change, latest } }: { part: Part;
 }
 
 /** Something that the calendar holds, with what to do about it. */
-function InCalendar({ item, part, editing: { trip } }: { item: Item; part: Part; editing: Editing }) {
+function InCalendar({ item, part, editing: { trip } }: { item: Item; part: Part | null; editing: Editing }) {
   const { act, say, editItem } = useApp()
-  const time = useTime()
   const cost = costLines(item, trip.people, useExchange())
-  const mine = part.leg !== null && (item.id === part.leg.itemId || item.id === part.rental?.itemId)
-  const id = part.rental?.id ?? part.leg?.id
-  const when = [item.startDate && longDay(item.startDate), item.startTime && time(item.startTime)].filter(Boolean).join(', ')
-  const until = [item.endDate && item.endDate !== item.startDate && longDay(item.endDate), item.endTime && time(item.endTime)].filter(Boolean).join(', ')
+  const mine = part !== null && part.leg !== null && (item.id === part.leg.itemId || item.id === part.rental?.itemId)
+  const id = part?.rental?.id ?? part?.leg?.id
+  const when = [item.startDate && longDay(item.startDate), item.startTime].filter(Boolean).join(', ')
+  const until = [item.endDate && item.endDate !== item.startDate && longDay(item.endDate), item.endTime].filter(Boolean).join(', ')
   const setBooked = async (booked: boolean): Promise<void> => {
     if (mine && !booked) {
       if (await act('unbookTransport', trip.id, id!)) say({ text: `${item.title} is out of the calendar.`, undo: () => void act('bookTransport', trip.id, id!, {}) })
@@ -335,7 +347,7 @@ function InCalendar({ item, part, editing: { trip } }: { item: Item; part: Part;
       {item.info && <p className="soft">{item.info}</p>}
       <div className="row">
         <button className="link-button" onClick={() => editItem(trip, item)}>Edit</button>
-        {item.booked ? <button className="link-button" onClick={() => void setBooked(false)}>Not booked after all</button> : <button className="main-button push" onClick={() => void setBooked(true)}>Confirm as booked</button>}
+        {item.booked ? <button className="link-button" onClick={() => void setBooked(false)}>Not booked after all</button> : item.kind !== 'drive' && <button className="main-button push" onClick={() => void setBooked(true)}>Confirm as booked</button>}
       </div>
     </div>
   )

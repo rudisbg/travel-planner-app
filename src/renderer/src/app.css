@@ -320,7 +320,7 @@ button:disabled { cursor: default; opacity: .55; }
 .label, label > .label { display: block; font-size: 14px; font-weight: 600; }
 .auto-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px 14px; }
 .wide { display: block; grid-column: 1 / -1; }
-:is(.part-card, .rental, .city, .memories) :is(input:not([type='checkbox'], [type='file']), select, textarea) { width: 100%; min-height: 44px; padding: 8px 12px; border: var(--field-edge) solid var(--field-line); border-radius: var(--button-round); background: var(--field); }
+:is(.part-card, .other-travel, .rental, .city, .memories) :is(input:not([type='checkbox'], [type='file']), select, textarea) { width: 100%; min-height: 44px; padding: 8px 12px; border: var(--field-edge) solid var(--field-line); border-radius: var(--button-round); background: var(--field); }
 :is(.part-card, .rental, .city, .memories) textarea { display: block; resize: vertical; }
 :is(.part-card, .rental, .city, .memories, dialog) input[aria-invalid] { border-color: var(--warn); }
 .wrong { display: block; margin-top: 4px; font-size: 14px; font-weight: 600; color: var(--warn); }
@@ -393,7 +393,7 @@ button:disabled { cursor: default; opacity: .55; }
 .in-calendar > b { font-size: 18px; }
 /* A little lower than other fields, because the box lies on the map. */
 .leg-times { gap: 10px 14px; margin: 4px 0; }
-.leg-times input { width: 150px; }
+.leg-times input.time-field { width: 150px; }
 .in-calendar p { white-space: pre-wrap; }
 .in-calendar + .in-calendar { border-top: 1px solid var(--card-line); padding-top: 12px; }
 

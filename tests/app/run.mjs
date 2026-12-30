@@ -408,7 +408,7 @@ await step('backs up and restores', async () => {
   await button('Settings').click()
   await button('Restore').click()
   await button('Choose the backup').click()
-  await page.getByText(/newer version/).waitFor()
+  await page.locator('.toast').getByText(/newer version/).waitFor()
   await answerDialogs(good, null)
   await button('Restore').click()
   await button('Choose the backup').click()

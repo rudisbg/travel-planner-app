@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { inWholes, summarise } from '../../../shared/costs'
 import { daysBetween, rangeLabel, shortDay } from '../../../shared/dates'
 import { averageRating, linesOf, NO_MEMORIES, photosOf, visited, type Visited } from '../../../shared/memories'
 import { money, plainNumber } from '../../../shared/money'
 import { cornersOf, type RouteStop } from '../../../shared/spots'
-import type { Photo, Trip } from '../../../shared/types'
+import type { Frame, Photo, Trip } from '../../../shared/types'
 import { coverUrl, photoUrl, useApp, useExchange } from '../app-context'
 import { MapView } from '../map/MapView'
 import { Route } from '../map/marks'
 import { useRoute } from '../map/use-route'
 import { Bar } from '../parts/Bar'
+import { Framed } from '../parts/Framing'
 import { Icon, iconOf } from '../parts/Icon'
 import { Side, useOnMap } from '../parts/Side'
 import { Stars } from '../parts/Stars'
@@ -19,7 +20,14 @@ export const whenText = ({ days, nights }: Pick<Visited, 'days' | 'nights'>): st
   ...days.map(({ from, to }) => (from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`)), nights > 0 && (nights === 1 ? '1 night' : `${nights} nights`)
 ].filter(Boolean).join(', ')
 
-interface Look { photo: Photo; name: string }
+interface Look { photo: Photo; name: string; frame: Frame | undefined }
+
+/** How wide a photo is for its height, once that is known. One with a chosen part is shown the way it was framed. */
+const FRAMED = 4 / 3
+/** A photo that is not wider than this stands beside the text in the Map look. */
+const TALL = 1.05
+/** How many things a list shows before the rest waits behind a button. */
+const FEW = 5
 
 /** The page of a trip that is over: where it went, what it was like and what it cost. */
 export function Recap({ trip }: { trip: Trip }) {
@@ -33,7 +41,12 @@ export function Recap({ trip }: { trip: Trip }) {
   const rating = averageRating(places)
   const costs = inWholes(summarise(trip, items, ex, found.extras))
   const days = daysBetween(trip.startDate, trip.endDate) + 1
-  const photos: Look[] = places.flatMap((p) => photosOf(p.memory).map((photo) => ({ photo, name: p.name })))
+  const photos: Look[] = places.flatMap((p) => photosOf(p.memory).map((photo) => ({ photo, name: p.name, frame: p.memory.frames[photo] })))
+  // The first two of a place stand with its story.
+  const rest = places.flatMap((p) => photosOf(p.memory).slice(2))
+  const [shapes, setShapes] = useState<Record<Photo, number>>({})
+  const shapeOf = (photo: Photo | undefined): number | undefined => (photo === undefined ? undefined : typeof photos.find((p) => p.photo === photo)?.frame === 'object' ? FRAMED : shapes[photo])
+  const tall = (photo: Photo | undefined): boolean => (shapeOf(photo) ?? FRAMED) < TALL
   const [look, setLook] = useState<number | null>(null)
   const [count, setCount] = useState<number | null>(null)
   useEffect(() => {
@@ -42,6 +55,10 @@ export function Recap({ trip }: { trip: Trip }) {
     return () => { old = true }
   }, [act, trip.id, memories.folder])
   const open = (photo: Photo): void => setLook(photos.findIndex((p) => p.photo === photo))
+  const picture = (photo: Photo) => {
+    const { name, frame } = photos.find((p) => p.photo === photo)!
+    return <Picture key={photo} photo={photo} name={name} frame={frame} shape={shapeOf(photo)} onOpen={open} onShape={(shape) => setShapes((all) => (all[photo] === shape ? all : { ...all, [photo]: shape }))} />
+  }
 
   const stops = found.route.map((s): RouteStop => ({ ...s, booked: true }))
   const dots = [...stops, ...found.passing]
@@ -99,16 +116,16 @@ export function Recap({ trip }: { trip: Trip }) {
           const [first, second] = photosOf(p.memory)
           const flip = places.filter((x) => x.memory.photos.length).indexOf(p) % 2 === 1
           return (
-            <section key={p.name} className={'story' + (first ? '' : ' plain') + (flip ? ' flip' : '')} aria-label={p.name}>
-              {first && <Picture photo={first} name={p.name} onOpen={open} />}
-              <div className="side">
+            <section key={p.name} className={'story' + (first ? '' : ' plain') + (flip ? ' flip' : '') + (tall(first) ? ' tall' : '')} aria-label={p.name}>
+              {first && picture(first)}
+              <div className={'side' + (second && tall(second) && !tall(first) ? ' two-up' : '')}>
                 <div className="card">
                   <div className="row"><h2>{p.name}</h2>{p.memory.rating > 0 && <Stars rating={p.memory.rating} />}</div>
                   <div className="soft num when">{whenText(p)}</div>
                   {p.memory.story.trim() && <p className="words">{p.memory.story}</p>}
-                  {p.things.length > 0 && <ul>{p.things.map((t, i) => <li key={i}><Icon name={iconOf(t.kind)} size={20} />{t.text}</li>)}</ul>}
+                  {p.things.length > 0 && <Things things={p.things} name={p.name} />}
                 </div>
-                {second && <Picture photo={second} name={p.name} onOpen={open} />}
+                {second && picture(second)}
               </div>
             </section>
           )
@@ -122,12 +139,12 @@ export function Recap({ trip }: { trip: Trip }) {
         </div>
       )}
 
-      {(photos.length > 0 || memories.folder) && (
+      {(rest.length > 0 || memories.folder) && (
         <section className="card" aria-label="Favourite photos">
-          <div className="row"><h2>{photos.length ? 'Favourite photos' : 'Photos'}</h2>
+          <div className="row"><h2>{rest.length ? 'More favourite photos' : 'Photos'}</h2>
             {memories.folder && <button className="link-button push num" onClick={() => void act('openPhotoFolder', trip.id)}>{count ? `Open the folder with all ${count.toLocaleString('en-GB')}` : 'Open the folder with all photos'}</button>}
           </div>
-          {photos.length > 0 && <div className="wall">{photos.map((p) => <Picture key={p.photo} photo={p.photo} name={p.name} onOpen={open} />)}</div>}
+          {rest.length > 0 && <div className="wall">{rest.map(picture)}</div>}
         </section>
       )}
     </main>
@@ -135,9 +152,19 @@ export function Recap({ trip }: { trip: Trip }) {
   </>
 }
 
-const Picture = ({ photo, name, onOpen }: { photo: Photo; name: string; onOpen: (photo: Photo) => void }) => (
-  <button type="button" className="picture" aria-label={`Enlarge the photo of ${name}`} onClick={() => onOpen(photo)}><img src={photoUrl(photo)} alt="" loading="lazy" /></button>
+const Picture = ({ photo, name, frame, shape, onOpen, onShape }: { photo: Photo; name: string; frame: Frame | undefined; shape: number | undefined; onOpen: (photo: Photo) => void; onShape: (shape: number) => void }) => (
+  <button type="button" className="picture" style={{ '--shape': shape ?? FRAMED } as CSSProperties} aria-label={`Enlarge the photo of ${name}`} onClick={() => onOpen(photo)}><Framed photo={photo} frame={frame} onSize={(width, height) => onShape(width / height)} /></button>
 )
+
+/** What happened in a place, the first few by day. The rest opens with a click. */
+function Things({ things, name }: { things: Visited['things']; name: string }) {
+  const [all, setAll] = useState(false)
+  const more = things.length - FEW
+  return <>
+    <ul>{(all ? things : things.slice(0, FEW)).map((t, i) => <li key={i}><Icon name={iconOf(t.kind)} size={20} />{t.text}</li>)}</ul>
+    {more > 0 && <button type="button" className="link-button more" aria-expanded={all} aria-label={all ? `Show fewer of ${name}` : `and ${more} more of ${name}`} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `and ${more} more`}<Icon name="chevron" size={18} /></button>}
+  </>
+}
 
 /** One photo as large as the window, with the others a click or an arrow key away. */
 function Lightbox({ photos, at, onMove, onClose }: { photos: Look[]; at: number; onMove: (at: number) => void; onClose: () => void }) {

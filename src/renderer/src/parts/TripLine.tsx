@@ -16,7 +16,7 @@ export function TripDays({ trip, label, least, className = '', footer, children 
   const rows = calendarRows(trip, useOnMap())
   const weeks = inWeeks(trip)
   const inside = (day: string): boolean => day >= trip.startDate && day <= trip.endDate
-  const about = (day: string): string => (weeks ? (dateNumber(day) === 1 || day === trip.startDate ? monthName(day) : '') : weekday(day) + (dateNumber(day) === 1 ? `, ${monthName(day)}` : ''))
+  const about = (day: string): string => (weeks ? (dateNumber(day) === 1 || day === trip.startDate ? monthName(day) : '') : weekday(day) + (dateNumber(day) === 1 || day === trip.startDate ? `, ${monthName(day)}` : ''))
   return (
     <section className={'card days num ' + className} aria-label={label} style={{ '--n': rows[0]!.length, '--least': `${least}px` } as CSSProperties}>
       {weeks && <div className="week-days cells">{rows[0]!.map((d) => <div key={d}>{weekday(d)}</div>)}</div>}
@@ -73,7 +73,7 @@ export function useTripLine({ trip, width: start, rides, beds, cars, ride, bed, 
         })}
         {week.squares.map((s) => {
           const { icon, look, label, pressed, open } = ride(s.ride.key)
-          return <button key={s.ride.key} type="button" className={`ride ${look}${s.cutLeft ? ' cut-left' : ''}${s.cutRight ? ' cut-right' : ''}`} style={span(s)} aria-label={label} title={label} aria-pressed={pressed} onClick={open}>{s.icon && <Icon name={icon} />}</button>
+          return <button key={s.ride.key} type="button" data-ride={s.ride.key} className={`ride ${look}${s.cutLeft ? ' cut-left' : ''}${s.cutRight ? ' cut-right' : ''}`} style={span(s)} aria-label={label} title={label} aria-pressed={pressed} onClick={open}>{s.icon && <Icon name={icon} />}</button>
         })}
         {week.labels.map((l) => <span key={l.key} className="ride-time" aria-hidden="true" style={{ top: tops[l.row], ...(l.left === null ? { right: share(across - l.right!) } : { left: share(l.left) }) }}>{l.text}</span>)}
         {week.cars.map((c) => {

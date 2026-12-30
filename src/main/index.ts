@@ -10,10 +10,10 @@ import { toCalendarFile } from '../shared/ics'
 import { toMapFile } from '../shared/kml'
 import { CURRENCIES } from '../shared/money'
 import { stretches } from '../shared/places'
-import { metersBetween, sameName, type Point } from '../shared/spots'
+import { sameName, type Point } from '../shared/spots'
 import { ACTIVITY_KINDS } from '../shared/categories'
 import { sameTown, simple } from '../shared/names'
-import { COLOURS, LOOKS, PATH_MODES, TRAVEL_KINDS, type ItemFields, type MovedPlace, type Result } from '../shared/types'
+import { COLOURS, LOOKS, PATH_MODES, TRAVEL_KINDS, type ItemFields, type Result } from '../shared/types'
 import { planPins } from '../shared/where'
 import { isWebLink } from '../shared/validate'
 import { AiFolder } from './aifolder'
@@ -58,7 +58,7 @@ protocol.registerSchemesAsPrivileged([
 
 const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => ReturnType<Actions[K]> } = {
   load: () => store.snapshot(),
-  addTrip: (fields) => store.addTrip(fields).id,
+  addTrip: (fields, nights) => store.addTrip(fields, undefined, nights).id,
   changeTrip: (id, changes) => store.changeTrip(id, changes),
   moveTrip: (id, changes, days) => store.moveTrip(id, changes, days),
   removeTrip: (id) => store.removeTrip(id),
@@ -98,36 +98,17 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
     if (found) changed()
     return unanswered
   },
-  recheckPlaces: async (tripId) => {
-    const moved: MovedPlace[] = []
-    for (const old of store.oldPlaces(tripId)) {
-      const trip = store.trips().find((t) => t.id === tripId)
-      if (!trip) break
-      const others = store.places().filter((p) => p.tripId === tripId && p.name !== old.name)
-      let at
-      try {
-        at = await geo.locate(old.name, trip.timeZone, [old, ...others])
-      } catch {
-        // Without internet this waits for the next time.
-        break
-      }
-      // Further away it is another place with the same name, or somebody put the pin there on purpose.
-      const off = at ? metersBetween(at, old) : 0
-      if (!store.oldPlaces(tripId).some((p) => p.name === old.name)) continue
-      if (at && off > 2_000 && off < 60_000) {
-        store.setPlace(tripId, old.name, at, 'found')
-        moved.push({ name: old.name, from: { lat: old.lat, lon: old.lon } })
-      } else store.checkedPlace(tripId, old.name)
-    }
-    if (moved.length) changed()
-    return moved
-  },
   findPath: (mode, from, to) => {
     if (!PATH_MODES.includes(mode)) throw new Error('Unknown way to travel: ' + mode)
     return ways.find(mode, from, to)
   },
   suggestTowns: (query, near) => geo.suggestTowns(query, near),
   searchPlaces: (query, near, view) => geo.search(query, near, view),
+  findStop: (name) => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    // Without the search service the cities that the app knows are left.
+    return geo.locateStop(name, 'flight', zone, []).catch(() => geo.locateStop(name, 'flight', zone, [], false))
+  },
   suggestStops: (query, near) => geo.suggestStops(query, near),
   openMapLink: (text, near) => geo.fromLink(text, near),
   findPlans: (tripId) => findPlans(tripId),
@@ -280,7 +261,7 @@ const actions: { [K in keyof Actions]: (...args: Parameters<Actions[K]>) => Retu
   installUpdate: () => updater.install()
 }
 
-const QUIET = new Set<string>(['load', 'version', 'findPlaces', 'recheckPlaces', 'findPlans', 'findPath', 'suggestTowns', 'suggestStops', 'openMapLink', 'addPhoto', 'choosePhotoFolder', 'countPhotos', 'openPhotoFolder', 'searchPlaces', 'guessZone', 'exportMap', 'openGoogleMyMaps', 'refreshRates', 'openTicket', 'openLink', 'openGoogleImport', 'openDataFolder', 'openAiFolder', 'exportCalendar',
+const QUIET = new Set<string>(['load', 'version', 'findPlaces', 'findPlans', 'findPath', 'suggestTowns', 'findStop', 'suggestStops', 'openMapLink', 'addPhoto', 'choosePhotoFolder', 'countPhotos', 'openPhotoFolder', 'searchPlaces', 'guessZone', 'exportMap', 'openGoogleMyMaps', 'refreshRates', 'openTicket', 'openLink', 'openGoogleImport', 'openDataFolder', 'openAiFolder', 'exportCalendar',
   'updateState', 'checkForUpdate', 'installUpdate'])
 
 /** What was looked for since the app started, so a plan that nobody can find isn't asked for again and again. */
@@ -476,6 +457,8 @@ else {
     try {
       mkdirSync(folder, { recursive: true })
       store = new Store(folder)
+      // A file that can't be deleted now is tried again next time.
+      try { store.clearOld() } catch (error) { console.error('Could not clean up.', error) }
       store.sweepFiles()
     } catch (error) {
       dialog.showErrorBox('Travel planner could not open your trips', `${(error as Error).message}\n\nYour data is in:\n${folder}`)

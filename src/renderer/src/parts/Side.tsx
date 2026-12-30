@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useLayoutEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
+/** The part of the way that is pointed out. "away" draws a flight from or to home all the way. */
+export interface Lit { part: string; away: boolean }
 /** What a page can reach of the Map look around it: the column on the left, and the map behind it. */
 export interface Around {
   column: HTMLElement | null
-  light: (part: string | null) => void
+  light: (lit: Lit | null) => void
   /** Says how much of the window is covered from below, in pixels, so the map shows the trip in the rest. Null when that is as usual. */
   cover: (pixels: number | null) => void
 }
@@ -36,10 +38,10 @@ export function useCover(box: { current: HTMLElement | null }, on: boolean, keep
 }
 
 /** Points out one part of the way on the map behind the page. */
-export function useLight(part: string | null): void {
+export function useLight(part: string | null, away: boolean): void {
   const light = useContext(AroundContext)?.light
   useEffect(() => {
-    light?.(part)
+    light?.(part === null ? null : { part, away })
     return () => light?.(null)
-  }, [light, part])
+  }, [light, part, away])
 }

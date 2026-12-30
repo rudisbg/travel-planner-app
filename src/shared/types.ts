@@ -1,6 +1,6 @@
 import type { DateFormat } from './dates'
 import type { Rates } from './money'
-import type { Point, SpotFields, SpotType } from './spots'
+import type { SpotFields, SpotType } from './spots'
 import type { Transport } from './transport'
 
 export const KINDS = [
@@ -250,8 +250,8 @@ export interface Memories {
   places: PlaceMemory[]
 }
 
-/** A place on the map that moved to the town of its name. */
-export interface MovedPlace { name: string; from: Point }
+/** How long a new trip stays in one of its places. */
+export interface PlaceNights { place: string; nights: number }
 
 /** What can be brought back after it was removed. */
 export type Removable = 'trip' | 'item' | 'plan' | 'stop' | 'spot'

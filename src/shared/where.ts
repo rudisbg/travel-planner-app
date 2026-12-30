@@ -2,13 +2,14 @@ import tzLookup from '@photostructure/tz-lookup'
 import { zonedInstant } from './dates'
 import { sameTown, simple } from './names'
 import type { Point } from './spots'
+import { zoneNow } from './zones'
 import { TRAVEL_KINDS, type Item, type ItemFields, type PlaceAt, type Spot, type Trip } from './types'
 
 const zones = new Map<string, string>()
 /** The time zone of a spot on the map. */
-export function zoneAt(at: Point): string {
+function zoneAt(at: Point): string {
   const key = `${at.lat.toFixed(2)},${at.lon.toFixed(2)}`
-  const zone = zones.get(key) ?? tzLookup(at.lat, at.lon)
+  const zone = zones.get(key) ?? zoneNow(tzLookup(at.lat, at.lon))
   zones.set(key, zone)
   return zone
 }

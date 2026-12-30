@@ -72,15 +72,29 @@ export const Check = ({ on, onChange, children }: { on: boolean; onChange: (on: 
   <label className="check"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} /><span>{children}</span></label>
 )
 
-export function Stepper({ label, less, more, onLess, onMore, children }: { label: string; less: string; more: string; onLess: () => void; onMore: () => void; children: string }) {
+export function Stepper({ label, less, more, onLess, onMore, onType, children }: {
+  label: string; less: string; more: string; onLess: () => void; onMore: () => void; children: string
+  /** For a number that can also be typed. */
+  onType?: (n: number) => void
+}) {
   return (
     <div className="stepper">
       <span className="label">{label}</span>
       <div>
         <button type="button" className="plain-button" aria-label={less} onClick={onLess}>−</button>
-        <b className="num">{children}</b>
+        {onType ? <TypedNumber label={label} value={children} onType={onType} /> : <b className="num">{children}</b>}
         <button type="button" className="plain-button" aria-label={more} onClick={onMore}>+</button>
       </div>
     </div>
   )
+}
+
+/** Whatever is no number of at least one goes back to what it was. */
+function TypedNumber({ label, value, onType }: { label: string; value: string; onType: (n: number) => void }) {
+  const [typed, setTyped] = useTyped(value)
+  const save = (): void => {
+    setTyped(value)
+    if (/^\d{1,3}$/.test(typed.trim()) && Number(typed) > 0 && typed.trim() !== value) onType(Number(typed))
+  }
+  return <input className="num" aria-label={label} inputMode="numeric" autoComplete="off" value={typed} onFocus={(e) => e.target.select()} onChange={(e) => setTyped(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') save() }} />
 }

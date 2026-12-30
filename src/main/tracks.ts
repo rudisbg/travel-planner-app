@@ -31,7 +31,7 @@ const yOf = (lat: number, z: number): number => ((1 - Math.asinh(Math.tan((lat *
 interface Area { z: number; tiles: [x: number, y: number][] }
 
 /** The tiles around the straight line between two places, as close by as the limit allows. */
-export function tilesAlong(from: Point, to: Point, finest: number, limit = TILES[0]!): Area | null {
+function tilesAlong(from: Point, to: Point, finest: number, limit = TILES[0]!): Area | null {
   const pad = Math.max(15_000, metersBetween(from, to) * 0.28)
   for (let z = finest; z >= ROUGHEST; z--) {
     const [ax, ay, bx, by] = [xOf(from.lon, z), yOf(from.lat, z), xOf(to.lon, z), yOf(to.lat, z)]

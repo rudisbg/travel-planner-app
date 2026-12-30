@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { categoryLine, guessCategory, kindFor } from '../../../shared/categories'
 import { googleLinkIn } from '../../../shared/google-link'
 import { SPOT_COLORS } from '../../../shared/kml'
-import { dateNumber, rangeLabel, shortDay, weekday } from '../../../shared/dates'
+import { dateNumber, dayRange, longDay, rangeLabel, shortDay, weekday } from '../../../shared/dates'
 import { cornersOf, distance, googleMapsLink, height, kindsOf, metersBetween, nearest, sameName, SPOT_TYPES, SPOT_TYPE_NAMES, type DistanceUnit, type Point, type RouteStop, type SpotFields, type SpotType } from '../../../shared/spots'
 import { KIND_LABEL, type FoundPlace, type Item, type Spot, type Trail, type Trip } from '../../../shared/types'
 import { pick, SPOT_CHECKS, spotProblems } from '../../../shared/validate'
@@ -19,7 +19,7 @@ import { nearTrip } from '../parts/near'
 import { Side, useOnMap } from '../parts/Side'
 
 /** What the next click on the map, or the next place found by name, is for. */
-type Placing = { for: 'new' } | { for: 'spot'; spot: Spot } | { for: 'plan'; plan: Plan } | { for: 'stop'; name: string }
+type Placing = { for: 'new' } | { for: 'spot'; spot: Spot } | { for: 'plan'; plan: Item; /** Cancelling leads back to the calendar, where this began. */ back?: boolean } | { for: 'stop'; name: string }
 /** The type stays open until the name or the person says what it is. */
 type Fields = Omit<SpotFields, 'type'> & { type: SpotType | '' }
 interface Draft { spot: Spot | null; fields: Fields; trail: Trail | null; check?: boolean }
@@ -33,7 +33,7 @@ const dayLine = (item: Item): string => (item.startDate ? `${weekday(item.startD
 const trailLine = (t: Trail, unit: DistanceUnit): string => distance(t.meters, unit) + (t.climb === null ? '' : `, ${height(t.climb, unit)} up`)
 const blank = (at: Point, name = ''): Fields => ({ name, type: '', kind: '', note: '', link: '', lat: at.lat, lon: at.lon, ...guessCategory(name) })
 
-export function TripMap({ trip }: { trip: Trip }) {
+export function TripMap({ trip, pinFor }: { trip: Trip; pinFor?: string }) {
   const { data, act, say, go, editItem } = useApp()
   const { route, passing, ways, list, missing } = useRoute(trip)
   const unit = data.settings.distance
@@ -42,7 +42,10 @@ export function TripMap({ trip }: { trip: Trip }) {
   const [type, setType] = useState<SpotType | 'all'>('all')
   const [sort, setSort] = useState<'type' | 'stop'>('type')
   const [picked, setPicked] = useState<{ pin: string; /** The map goes there and closer, because it was not picked on the map itself. */ closer?: boolean } | { stop: string } | null>(null)
-  const [placing, setPlacing] = useState<Placing | null>(null)
+  const [placing, setPlacing] = useState<Placing | null>(() => {
+    const plan = data.items.find((i) => i.id === pinFor)
+    return plan ? { for: 'plan', plan, back: true } : null
+  })
   const [draft, setDraft] = useState<Draft | null>(null)
   const [sending, setSending] = useState<string | null>(null)
 
@@ -67,9 +70,10 @@ export function TripMap({ trip }: { trip: Trip }) {
   const corners = cornersOf(all)
   const toItem = (id: string): void => go({ at: 'trip', id: trip.id, tab: 'calendar', itemId: id })
 
+  const cancel = (): void => { if (placing?.for === 'plan' && placing.back) toItem(placing.plan.id); else setPlacing(null) }
   useEffect(() => {
     if (!placing) return
-    const stopPlacing = (e: KeyboardEvent): void => { if (e.key === 'Escape') setPlacing(null) }
+    const stopPlacing = (e: KeyboardEvent): void => { if (e.key === 'Escape') cancel() }
     window.addEventListener('keydown', stopPlacing)
     return () => window.removeEventListener('keydown', stopPlacing)
   }, [placing])
@@ -77,8 +81,8 @@ export function TripMap({ trip }: { trip: Trip }) {
   const moveSpot = async ({ id, name, lat, lon }: Spot, at: Point): Promise<void> => {
     if (await act('changeSpot', id, { lat: at.lat, lon: at.lon })) say({ text: `${name} moved.`, undo: () => void act('changeSpot', id, { lat, lon }) })
   }
-  const movePlan = async ({ id, title, lat, lon, pin }: Plan, at: Point): Promise<void> => {
-    if (await act('changeItem', id, { lat: at.lat, lon: at.lon, pin: 'you' })) say({ text: `${title} moved.`, undo: () => void act('changeItem', id, { lat, lon, pin }) })
+  const movePlan = async ({ id, title, lat, lon, pin }: Item, at: Point): Promise<void> => {
+    if (await act('changeItem', id, { lat: at.lat, lon: at.lon, pin: 'you' })) say({ text: `${title} ${lat === null || pin === 'none' ? 'is on the map' : 'moved'}.`, undo: () => void act('changeItem', id, { lat, lon, pin }) })
   }
   const hidePlan = async ({ id, title, pin }: Plan): Promise<void> => {
     if (await act('changeItem', id, { pin: 'none' })) say({ text: `${title} is off the map. It is still in the calendar.`, undo: () => void act('changeItem', id, { pin }) })
@@ -104,12 +108,15 @@ export function TripMap({ trip }: { trip: Trip }) {
   const remove = async (s: Spot): Promise<void> => {
     if (await act('removeSpot', s.id)) say({ text: `${s.name} removed.`, undo: () => void act('restore', 'spot', s.id) })
   }
-  const putOnDay = (s: Spot): void => {
-    editItem(trip, null, { kind: kindFor(s.type, s.kind), category: s.type, subcategory: s.kind, title: s.name, place: nearest(route, s)?.name ?? '', link: s.link, info: s.note }, (itemId) => void act('linkSpot', s.id, itemId))
+  const putOnDay = async (s: Spot, day: string | null): Promise<void> => {
+    const start = { kind: kindFor(s.type, s.kind), category: s.type, subcategory: s.kind, title: s.name, place: nearest(route, s)?.name ?? '', link: s.link, info: s.note }
+    if (!day) return editItem(trip, null, start, (itemId) => void act('linkSpot', s.id, itemId))
+    const done = await act('addItem', trip.id, { ...start, startDate: day, currency: data.settings.currency })
+    if (done && (await act('linkSpot', s.id, done.value))) say({ text: `${s.name} is on ${longDay(day)}.`, undo: () => void act('removeItem', done.value) })
   }
 
   return <>
-    {placing ? <Finder key={JSON.stringify(placing)} placing={placing} near={near} stays={route} view={() => viewOf(trip.id)} unit={unit} onCancel={() => setPlacing(null)} onFound={(f) => void place(f, f)}
+    {placing ? <Finder key={JSON.stringify(placing)} placing={placing} near={near} stays={route} view={() => viewOf(trip.id)} unit={unit} onCancel={cancel} onFound={(f) => void place(f, f)}
       onTrail={(name, trail, start) => { setPlacing(null); setDraft({ spot: null, fields: { ...blank(start, name), type: 'nature', kind: 'Hike' }, trail }) }} /> : (
       <Side card className="spots" label="Saved places">
         <header>
@@ -141,7 +148,7 @@ export function TripMap({ trip }: { trip: Trip }) {
       </Side>
     )}
 
-    <MapView label={`Map of ${trip.name}`} className={placing ? 'placing' : ''} corners={corners} padding={{ top: onMap ? 150 : 90, bottom: 60, left: beside + 60, right: 80 }} remember={trip.id} unit={unit}
+    <MapView label={`Map of ${trip.name}`} className={placing ? 'placing' : ''} corners={corners} padding={{ top: onMap ? 150 : 90, bottom: 80, left: beside + 90, right: 130 }} remember={trip.id} unit={unit}
       onClick={(at) => (placing ? void place(at) : setPicked(null))}
       over={<>
         {pins.length > 0 && !placing && (
@@ -153,10 +160,10 @@ export function TripMap({ trip }: { trip: Trip }) {
             ))}
           </div>
         )}
-        {pin && !placing && <PinCard key={pin.id} pin={pin} near={nearest(route, pin)} unit={unit} onClose={() => setPicked(null)} onItem={toItem}
+        {pin && !placing && <PinCard key={pin.id} trip={trip} pin={pin} near={nearest(route, pin)} unit={unit} onClose={() => setPicked(null)} onItem={toItem}
           {...(pin.spot ? {
             onEdit: () => setDraft({ spot: pin.spot!, fields: pick(pin.spot!, SPOT_CHECKS) as unknown as SpotFields, trail: pin.spot!.trail }),
-            onMove: () => setPlacing({ for: 'spot', spot: pin.spot! }), onDay: () => putOnDay(pin.spot!), onRemove: () => void remove(pin.spot!)
+            onMove: () => setPlacing({ for: 'spot', spot: pin.spot! }), onDay: (day) => void putOnDay(pin.spot!, day), onRemove: () => void remove(pin.spot!)
           } : { onEdit: () => editItem(trip, pin.plan!), onMove: () => setPlacing({ for: 'plan', plan: pin.plan! }), onRemove: () => void hidePlan(pin.plan!) })} />}
         {stop && !placing && (
           <section className="card spot-card" aria-label={stop.name}>
@@ -211,12 +218,13 @@ function Follow({ pin, closer, picked, from }: { pin: Pin | null; closer: boolea
   return null
 }
 
-function PinCard({ pin, near, unit, onClose, onItem, onEdit, onMove, onDay, onRemove }: {
-  pin: Pin; near: RouteStop | undefined; unit: DistanceUnit
-  onClose: () => void; onItem: (id: string) => void; onEdit: () => void; onMove: () => void; onDay?: () => void; onRemove: () => void
+function PinCard({ trip, pin, near, unit, onClose, onItem, onEdit, onMove, onDay, onRemove }: {
+  trip: Trip; pin: Pin; near: RouteStop | undefined; unit: DistanceUnit
+  onClose: () => void; onItem: (id: string) => void; onEdit: () => void; onMove: () => void; /** Puts it on a day. Without one the form opens. */ onDay?: (day: string | null) => void; onRemove: () => void
 }) {
   const { act } = useApp()
   const { spot, plan, item } = pin
+  const [days, setDays] = useState(false)
   const note = spot ? spot.note : plan!.info, link = spot ? spot.link : plan!.link
   return (
     <section className="card spot-card" aria-label={pin.name}>
@@ -225,8 +233,13 @@ function PinCard({ pin, near, unit, onClose, onItem, onEdit, onMove, onDay, onRe
       <div className="soft">{kindsLine(pin)}{near && `, ${distance(metersBetween(near, pin), unit)} from ${near.name}`}</div>
       {note && <p className="note">{note}</p>}
       {spot?.trail && <p><b>Trail:</b> {trailLine(spot.trail, unit)}</p>}
-      <p className="num">{item ? <button className="link-button" onClick={() => onItem(item.id)}>In the calendar, {dayLine(item)}{item.startTime && `, ${item.startTime}`}</button>
-        : <button className="link-button" onClick={onDay}>Put it on a day</button>}</p>
+      {item ? <p className="num"><button className="link-button" onClick={() => onItem(item.id)}>In the calendar, {dayLine(item)}{item.startTime && `, ${item.startTime}`}</button></p>
+        : !days ? <p><button className="link-button" onClick={() => setDays(true)}>Put it on a day</button></p> : <>
+          <div className="day-buttons num" role="group" aria-label="Which day">
+            {dayRange(trip.startDate, trip.endDate).map((d, i) => <button key={d} className="plain-button" autoFocus={!i} aria-label={longDay(d)} onClick={() => onDay!(d)}>{weekday(d)} {dateNumber(d)}</button>)}
+          </div>
+          <button className="link-button" onClick={() => onDay!(null)}>Add with details</button>
+        </>}
       <div className="row">
         <button className="link-button" onClick={onEdit}>Edit</button>
         <button className="link-button" onClick={onMove}>Move it</button>
@@ -272,7 +285,7 @@ function Finder({ placing, near, stays, view, unit, onCancel, onFound, onTrail }
     const stop = nearest(stays, f)
     return stop ? `${distance(metersBetween(stop, f), unit)} from ${stop.name}` : ''
   }
-  const title = placing.for === 'new' ? 'Add a place' : placing.for === 'spot' ? `Move ${placing.spot.name}` : placing.for === 'plan' ? `Move ${placing.plan.title}` : `Where is ${placing.name}?`
+  const title = placing.for === 'new' ? 'Add a place' : placing.for === 'spot' ? `Move ${placing.spot.name}` : placing.for === 'plan' ? `${placing.back ? 'Where is' : 'Move'} ${placing.plan.title}${placing.back ? '?' : ''}` : `Where is ${placing.name}?`
   return (
     <Side card className="spots" label={title}>
       <header>

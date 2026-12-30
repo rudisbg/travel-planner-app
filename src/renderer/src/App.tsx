@@ -9,7 +9,7 @@ import { askAgain } from './parts/ask-again'
 import { Bar } from './parts/Bar'
 import { ItemForm } from './parts/ItemForm'
 import { NOTES, PatchNotes } from './parts/PatchNotes'
-import { AroundContext, type Around } from './parts/Side'
+import { AroundContext, type Around, type Lit } from './parts/Side'
 import { StayForm } from './parts/StayForm'
 import { TripForm } from './parts/TripForm'
 import { Calendar } from './screens/Calendar'
@@ -33,9 +33,12 @@ export function App() {
   const [later, setLater] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
   const [column, setColumn] = useState<HTMLElement | null>(null)
-  const [lit, light] = useState<string | null>(null)
+  const [lit, light] = useState<Lit | null>(null)
   const [covered, cover] = useState<number | null>(null)
   const around = useMemo<Around>(() => ({ column, light, cover }), [column])
+
+  // The settings know the way back to the trip they were opened from.
+  const go = useCallback((next: Place) => setPlace((now) => (next.at === 'settings' && now.at === 'trip' ? { at: 'settings', from: { ...now, pin: undefined } } : next)), [])
 
   const act = useCallback<AppContext['act']>(async (name, ...args) => {
     const result = await window.planner.call(name, ...args)
@@ -71,6 +74,9 @@ export function App() {
     return () => clearTimeout(timer)
   }, [toast])
 
+  // What went wrong on one page says nothing about the next.
+  useEffect(() => setToast((now) => (now?.bad ? null : now)), [place.at, place.at === 'trip' && place.id, place.at === 'trip' && place.tab])
+
   const strong = data?.settings.strongContrast
   const look = data?.settings.look, colour = data?.settings.colour
   // Before anything is drawn, because the map takes its colours from the page.
@@ -92,14 +98,14 @@ export function App() {
   }, [opened, unplaced])
 
   const context = useMemo<AppContext | null>(() => data && {
-    data, update, act, go: setPlace, say: setToast,
+    data, update, act, go, say: setToast,
     editItem: (trip, item, start, onAdded) => setForm(item?.kind === 'stay' ? { type: 'stay', trip, stay: item, stop: null } : { type: 'item', trip, item, start, onAdded }),
     editStay: (trip, stay, stop) => setForm({ type: 'stay', trip, stay, stop }),
     editTrip: (trip) => setForm({ type: 'trip', trip }),
     removeItem: (item) => void act('removeItem', item.id).then((done) => {
       if (done) setToast({ text: `${item.title} removed.`, undo: () => void act('restore', 'item', item.id) })
     })
-  }, [data, update, act])
+  }, [data, update, act, go])
 
   if (!data || !context) return toast ? <p className="page" role="alert">{toast.text}</p> : null
 
@@ -133,10 +139,10 @@ export function App() {
             actions={<button className={onMap ? 'plain-button' : undefined} onClick={() => context.editTrip(trip)}>Edit trip</button>}
             back={past && <button className="main-button" onClick={() => setPlace({ at: 'trip', id: trip.id, tab: 'recap' })}>Back to recap</button>} />
           <main className={'page' + (place.tab === 'overview' ? ' overview' : place.tab === 'map' ? ' map-page' : '')}>
-            {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'map' ? <TripMap key={trip.id} trip={trip} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} />
+            {place.tab === 'overview' ? <Overview key={trip.id} trip={trip} /> : place.tab === 'map' ? <TripMap key={trip.id} trip={trip} pinFor={place.pin} /> : place.tab === 'stays' ? <Stays key={trip.id} trip={trip} />
               : place.tab === 'transport' ? <Transport key={trip.id} trip={trip} start={place.part} /> : place.tab === 'memories' ? <Memories key={trip.id} trip={trip} /> : <Calendar key={trip.id} trip={trip} openItem={place.itemId} />}
           </main>
-        </> : place.at === 'settings' ? <SettingsPage /> : <Trips />}
+        </> : place.at === 'settings' ? <SettingsPage from={place.from} /> : <Trips />}
 
         {form?.type === 'item' && <ItemForm {...form} onClose={() => setForm(null)} onAdded={(itemId) => { form.onAdded?.(itemId); setPlace((p) => (p.at === 'trip' && p.tab === 'calendar' ? { ...p, itemId } : p)) }} />}
         {form?.type === 'stay' && <StayForm {...form} onClose={() => setForm(null)} />}

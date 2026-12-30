@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { longDay, shortDay } from '../../../shared/dates'
 import { money } from '../../../shared/money'
-import { cornersOf, distance, sameName } from '../../../shared/spots'
+import { fliesHome } from '../../../shared/hops'
+import { cornersOf, distance, sameName, type Point } from '../../../shared/spots'
 import {
   NO_TRANSPORT, blankRental, daysIn, legCost, legItem, needsBooking, openRentals, otherTravel, partTitle, partsOf, pickedOffer, rentalSpan, arrivalDay, timingOf, transportCost, wayName, WAYS, WAY_LABEL,
   type Leg, type Part, type Transport as Plan, type Way
 } from '../../../shared/transport'
 import { TRAVEL_KINDS, type Item, type Trip } from '../../../shared/types'
 import { useApp, useExchange } from '../app-context'
-import { MapView } from '../map/MapView'
+import { MapView, useMap } from '../map/MapView'
 import { Route } from '../map/marks'
-import { howLong, useRoute, type MapWay, type TripRoute } from '../map/use-route'
+import { howLong, knownHome, useRoute, type MapWay, type TripRoute } from '../map/use-route'
 import { costLines } from '../parts/cost-text'
 import { CurrencySelect } from '../parts/controls'
 import { Check, NotesField, NumberField, Switch, TextField, TimeField } from '../parts/fields'
@@ -43,13 +44,15 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
   const { data, act } = useApp()
   const ex = useExchange()
   const onMap = useOnMap()
-  const found = useRoute(trip)
-  const { list, route, passing } = found
   const items = data.items.filter((i) => i.tripId === trip.id)
   const [chosen, setChosen] = useState<Open | undefined>(() => {
     if (start) lastOpen.set(trip.id, { part: start })
     return lastOpen.get(trip.id)
   })
+  // A flight from or to home is only drawn after a click on it, because the map has to go far out for it.
+  const picked = typeof chosen === 'object' && 'part' in chosen ? chosen.part : null
+  const found = useRoute(trip, picked)
+  const { list, route, passing } = found
   const [menu, setMenu] = useState(false)
   const [large, setLarge] = useState(false)
 
@@ -57,23 +60,29 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
 
   const parts = partsOf(trip, list, items, plan)
   const editing: Editing = { trip, plan, parts, change, latest }
-  const show = (open: Open, withMenu = false): void => { lastOpen.set(trip.id, open); setChosen(open); setMenu(withMenu) }
+  // In the Classic look a long trip has many weeks above the box that was asked for.
+  const right = useRef<HTMLDivElement>(null)
+  const see = (): void => { if (!onMap) requestAnimationFrame(() => right.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })) }
+  const show = (open: Open, withMenu = false): void => { lastOpen.set(trip.id, open); setChosen(open); setMenu(withMenu); see() }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (start) see() }, [start])
   const city = typeof chosen === 'object' && 'city' in chosen ? list.find((s) => sameName(s.name, chosen.city))?.name : undefined
   // What opens by itself stays open while it is being filled in, instead of moving on to the next gap.
   const [first] = useState(() => (parts.find((p) => p.state === 'gap') ?? parts.find((p) => p.state === 'picked') ?? parts[0]!).key)
-  const open = typeof chosen === 'object' && 'part' in chosen ? chosen.part : first
+  const open = picked ?? first
   const other = otherTravel(items, parts)
   const others = onMap && chosen === 'other' && other.length > 0
   const part = city || others || (onMap && chosen === 'nothing') ? undefined : parts.find((p) => p.key === open) ?? parts.find((p) => p.state === 'gap') ?? parts[0]!
   const gaps = parts.filter((p) => p.state === 'gap').length
   const waiting = parts.filter((p) => p.state === 'picked').length
   const cost = transportCost(trip, list, parts, plan, ex, other)
-  useLight(part?.key ?? null)
+  useLight(part?.key ?? null, part?.key === picked)
   // In the Map look a second click closes it again, so the whole route shows.
   const closed = onMap && !part && !city && !others
-  const showPart = (p: Part): void => (onMap && p.key === part?.key ? show('nothing') : show({ part: p.key }, p.state === 'gap'))
+  const showPart = (p: Part): void => (onMap && p.key === part?.key && (p.key === picked || !fliesHome(p)) ? show('nothing') : show({ part: p.key }, p.state === 'gap'))
   const page = useRef<HTMLDivElement>(null)
-  useCover(page, closed, false)
+  // A flight home needs all the room that the card leaves.
+  useCover(page, closed || (part !== undefined && part.key === picked && fliesHome(part)), false)
   useEffect(() => {
     if (!onMap || closed) return
     const leave = (e: KeyboardEvent): void => {
@@ -139,7 +148,7 @@ export function Transport({ trip, start }: { trip: Trip; start?: string }) {
             <span><b>Other travel</b><small>{other.length === 1 ? other[0]!.title : `${other.length} trips`}</small></span>
           </button>}
         </Journey>
-        {!closed && <div className="around-right">
+        {!closed && <div className="around-right" ref={right}>
           {onMap && <button className="icon-button close" aria-label="Close" onClick={() => show('nothing')}>✕</button>}
           {part && <PartCard key={part.key} part={part} editing={editing} menu={menu} onMenu={setMenu} />}
           {part?.rental && <RentalCard key={part.rental.id} rental={part.rental} editing={editing} />}
@@ -172,8 +181,24 @@ function MapNote({ part, ways }: { part: Part | undefined; ways: MapWay[] }) {
   const { distance: unit } = useApp().data.settings
   const way = ways.find((w) => w.key === part?.key)
   if (part && way?.meters) return <p className="map-chip num"><small>{partTitle(part)}</small>{wayFacts(way, unit, part)}</p>
+  // A flight from or to home is no part of what the distances add up to.
+  if (way?.home) return null
   const all = ways.reduce((sum, w) => sum + (w.meters ?? 0), 0)
   return all > 0 && ways.every((w) => w.home || w.meters) ? <p className="map-chip num"><small>The whole route</small>{distance(all, unit)} in all</p> : null
+}
+
+const LARGE_ROOM = { top: 70, bottom: 70, left: 340, right: 90 }
+/** Goes further out when a flight home comes on the map, and back when it leaves. */
+function Reach({ points }: { points: Point[] }) {
+  const map = useMap()
+  const corners = JSON.stringify(cornersOf(points))
+  const last = useRef(corners)
+  useEffect(() => {
+    if (last.current === corners || corners === 'null') return
+    last.current = corners
+    map.fitBounds(JSON.parse(corners) as [[number, number], [number, number]], { padding: LARGE_ROOM, maxZoom: 11, duration: 600 })
+  }, [map, corners])
+  return null
 }
 
 /** The map in a window of its own, to zoom with the wheel and move with the mouse. */
@@ -184,13 +209,14 @@ function LargeMap({ found, parts, open, onPart, onClose }: { found: TripRoute; p
   return (
     <dialog className="large-map" aria-label="The route" ref={(box) => { if (box && !box.open) box.showModal() }} onCancel={(e) => { e.preventDefault(); onClose() }}>
       <div className="row"><h2>The route</h2><button className="plain-button push" onClick={onClose}>Close</button></div>
-      <MapView label="Map of the route" corners={first} padding={{ top: 70, bottom: 70, left: 340, right: 90 }} remember={view} unit={unit} over={
+      <MapView label="Map of the route" corners={first} padding={LARGE_ROOM} remember={view} unit={unit} over={
         <div className="map-parts num">
-          {parts.filter((p) => ways.some((w) => w.key === p.key)).map((p) => (
+          {parts.filter((p) => fliesHome(p) || ways.some((w) => w.key === p.key)).map((p) => (
             <button key={p.key} aria-pressed={p.key === open} onClick={() => onPart(p)}><b>{partTitle(p)}</b><small>{wayFacts(ways.find((w) => w.key === p.key), unit, p) || wayName(p)}</small></button>
           ))}
         </div>
       }>
+        <Reach points={[...route, ...passing]} />
         <Route route={route} passing={passing} ways={ways} lit={ways.some((w) => w.key === open) ? open : null} />
       </MapView>
     </dialog>
@@ -247,6 +273,7 @@ const STATUS: Record<Part['state'], string> = { gap: '', picked: 'Not booked yet
 
 function PartCard({ part, editing, menu, onMenu }: { part: Part; editing: Editing; menu: boolean; onMenu: (open: boolean) => void }) {
   const { data } = useApp()
+  const { trip } = editing
   const { currency } = useExchange()
   const items = data.items
   const { leg } = part
@@ -254,19 +281,20 @@ function PartCard({ part, editing, menu, onMenu }: { part: Part; editing: Editin
   // What was added in the calendar is changed there.
   const fromCalendar = part.items.length > 0 && (!leg || part.state === 'booked')
   const others = editing.parts.filter((p) => p.key !== part.key && p.state !== 'booked' && (p.leg || !p.items.length))
+  const choose = (way: Way | null): void => pick([part], way, way === 'flight' && fliesHome({ ...part, way }) ? { home: knownHome(data, trip, part) } : {})
   const share = leg && !fromCalendar && leg.way !== 'car' && others.length > 0
   return (
     <section className="card part-card" aria-label={partTitle(part)}>
       <div className="row"><h2>{partTitle(part)}, {longDay(part.day)}</h2><span className="soft push">{part.rental && part.state === 'picked' ? 'Covered by the rental car.' : STATUS[part.state]}</span></div>
       {!fromCalendar && (
         <div className="row">
-          <WayPicker part={part} open={menu} onOpen={onMenu} onPick={(way) => { onMenu(false); if (way !== (leg?.way ?? null)) pick([part], way) }} />
+          <WayPicker part={part} open={menu} onOpen={onMenu} onPick={(way) => { onMenu(false); if (way !== (leg?.way ?? null)) choose(way) }} />
           {(leg?.way === 'car' || leg?.way === 'own') && <Switch label="Whose car" options={[['car', 'Rental'], ['own', 'Our own']]} value={leg.way} onPick={(way) => pick([part], way)} />}
         </div>
       )}
       {share && (
         <div className="row checks"><b>Use it here too</b>
-          {others.map((p) => <Check key={p.key} on={p.leg?.way === leg.way && p.leg.name === leg.name} onChange={(on) => pick([p], on ? leg.way : null, { needs: leg.needs, name: leg.name })}>{partTitle(p)}</Check>)}
+          {others.map((p) => <Check key={p.key} on={p.leg?.way === leg.way && p.leg.name === leg.name} onChange={(on) => pick([p], on ? leg.way : null, { needs: leg.needs, name: leg.name, home: leg.home })}>{partTitle(p)}</Check>)}
         </div>
       )}
       {fromCalendar ? part.items.map((i) => <InCalendar key={i.id} item={i} part={part} editing={editing} />) : leg && leg.way !== 'car' && <LegForm part={part} leg={leg} editing={editing} />}
@@ -341,6 +369,7 @@ function LegForm({ part, leg, editing: { trip, change, latest } }: { part: Part;
     </label>
     <div className="auto-form">
       {leg.way === 'other' && <TextField label="What is it" value={leg.name} placeholder="Cable car" onSave={(name) => set({ name })} />}
+      {fliesHome(part) && <TextField label={part.from ? 'Flies to' : 'Flies from'} value={leg.home ?? ''} onSave={(home) => set({ home })} />}
       <TimeField label="Leaves" value={leg.startTime} onSave={(startTime) => set({ startTime })} />
       <TimeField label={leg.later ? 'Arrives, next day' : 'Arrives'} value={leg.endTime} onSave={(endTime) => set({ endTime })} />
       <NumberField label="Price" value={leg.price} onSave={(price) => set({ price })} />

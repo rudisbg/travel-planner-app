@@ -34,6 +34,8 @@ export interface Leg {
   way: Way
   /** What it is called, for a way that is not in the list. */
   name: string
+  /** The town at home of a flight on the way there or back. Older ones don't have it. */
+  home?: string
   /** Whether it has to be booked. Without that it is sorted once it is picked. */
   needs: boolean
   startTime: string | null
@@ -263,7 +265,7 @@ export function legItem(part: Part, leg: Leg): Partial<ItemFields> {
   const name = leg.way === 'other' ? leg.name.trim() || 'Transport' : WAY_LABEL[leg.way]
   return {
     kind: KIND_OF[leg.way], title: part.to ? `${name} to ${part.to}` : `${name} home`, booked: true, startDate: t.startDate, startTime: t.startTime,
-    endDate: t.endDate === t.startDate ? null : t.endDate, endTime: t.endTime, place: part.from, endPlace: part.to,
+    endDate: t.endDate === t.startDate ? null : t.endDate, endTime: t.endTime, place: part.from || (leg.home ?? ''), endPlace: part.to || (leg.home ?? ''),
     price: leg.price, currency: leg.currency, basis: leg.basis, link: leg.link, info: [leg.company, leg.note].filter((s) => s.trim()).join('\n')
   }
 }

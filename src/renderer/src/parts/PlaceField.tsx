@@ -6,7 +6,7 @@ import type { FoundPlace, Result, Spot } from '../../../shared/types'
 import { askAgain } from './ask-again'
 
 /** What tells places with the same name apart, such as "town, Slovenia". */
-export const aboutPlace = (f: FoundPlace): string => [f.town ?? f.kind?.toLowerCase(), f.detail].filter(Boolean).join(', ')
+const aboutPlace = (f: FoundPlace): string => [f.town ?? f.kind?.toLowerCase(), f.detail].filter(Boolean).join(', ')
 
 /** A place that is saved for the trip already. It can be one of the spots on the map. */
 export type Known = FoundPlace & { spot?: Spot }

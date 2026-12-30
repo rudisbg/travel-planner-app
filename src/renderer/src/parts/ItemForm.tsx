@@ -6,9 +6,10 @@ import { minutesUnderway, spell, sureZones, zonesOf } from '../../../shared/wher
 import { ITEM_CHECKS, blankItem, itemProblems, pick, settle } from '../../../shared/validate'
 import type { SpotType } from '../../../shared/spots'
 import { useApp } from '../app-context'
-import { Choices, CurrencySelect, DateField, Dialog, Field, PriceInput, TimeInput, ZoneSelect } from './controls'
+import { Choices, CurrencySelect, DateField, Dialog, Field, PriceInput, TimeInput } from './controls'
 import { knownPlaces, nearTrip, placeText, staysOf } from './near'
 import { PlaceField, type Known } from './PlaceField'
+import { ZoneField } from './ZoneField'
 
 const TITLE_HINT: Partial<Record<Kind, string>> = { flight: 'Flight to Bergen', car: 'Pick up the car', train: 'Train to Oslo', concert: 'Concert' }
 
@@ -141,8 +142,8 @@ export function ItemForm({ trip, item, start, onClose, onAdded }: {
         <button type="button" className="link-button" onClick={() => setZones(true)}>Set the time zones by hand</button>
       </p>}
       {travel && zones && <>
-        <Field label="Time zone where it leaves">{(id) => <ZoneSelect id={id} value={form.startZone ?? ''} none="From the place" onChange={(z) => set({ startZone: z || null })} />}</Field>
-        <Field label="Time zone where it arrives">{(id) => <ZoneSelect id={id} value={form.endZone ?? ''} none="From the place" onChange={(z) => set({ endZone: z || null })} />}</Field>
+        <Field label="Time zone where it leaves">{(id) => <ZoneField id={id} value={form.startZone ?? ''} near={zone.start} none="From the place" onChange={(z) => set({ startZone: z || null })} />}</Field>
+        <Field label="Time zone where it arrives">{(id) => <ZoneField id={id} value={form.endZone ?? ''} near={zone.end} none="From the place" onChange={(z) => set({ endZone: z || null })} />}</Field>
       </>}
 
       <div className="section-title">Cost</div>

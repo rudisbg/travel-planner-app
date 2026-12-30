@@ -31,9 +31,11 @@ function useCards(trip: Trip): { key: string; name: string; card: ReactNode }[] 
 
 /** A card next to each place on the map. */
 export function OverviewNotes({ trip, free }: { trip: Trip; free: Area }) {
-  const { route } = useOverview(trip)
+  const { route, passing, ways } = useOverview(trip)
+  // Every bend would be more than it takes to see where the line goes.
+  const way = ways.flatMap((w) => w.lines.flatMap((l) => l.filter((_, i) => i % Math.ceil(l.length / 200) === 0))).map(([lon, lat]) => ({ lon, lat }))
   const cards = useCards(trip)
-  return <Floating free={free} notes={cards.flatMap((c) => { const at = route.find((s) => sameName(s.name, c.name)); return at ? [{ ...c, at }] : [] })} />
+  return <Floating free={free} bare={passing} way={way} notes={cards.flatMap((c) => { const at = route.find((s) => sameName(s.name, c.name)); return at ? [{ ...c, at }] : [] })} />
 }
 
 /** The overview of the Map look: what is open and what it costs on the left, and the days below the map. */

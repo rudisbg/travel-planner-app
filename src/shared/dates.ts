@@ -62,7 +62,7 @@ export const shortDay = (day: string): string => written.short(...(day.split('-'
 export const longDay = (day: string): string => `${weekday(day)} ${shortDay(day)}`
 
 /** The number of a month, from its name or the first three letters or more of it. 0 when it isn't one. */
-export const monthNumber = (word: string): number => (word.length < 3 ? 0 : MONTHS.findIndex((m) => m.toLowerCase().startsWith(word.toLowerCase()) || (m === 'September' && /^sept$/i.test(word))) + 1)
+const monthNumber = (word: string): number => (word.length < 3 ? 0 : MONTHS.findIndex((m) => m.toLowerCase().startsWith(word.toLowerCase()) || (m === 'September' && /^sept$/i.test(word))) + 1)
 
 /** The day without a year that falls in these days, or else the one closest to the first of them. */
 export function dayWithin(month: number, date: number, from: string, to: string): string | null {

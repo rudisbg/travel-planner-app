@@ -145,12 +145,12 @@ const listOf = <T>(checks: Checks<T>, max = 200): Check => (v) => {
   return null
 }
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-/** Like problems, and nothing may be missing. */
+/** Like problems, and nothing may be missing that has to be there. */
 const complete = <T>(checks: Checks<T>, x: Record<string, unknown>): string[] =>
-  [...problems(checks, x), ...Object.keys(checks).filter((k) => !(k in x)).map((k) => `"${k}" is missing`)]
+  [...problems(checks, x), ...Object.keys(checks).filter((k) => !(k in x) && checks[k as keyof T](undefined) !== null).map((k) => `"${k}" is missing`)]
 
 const LEG_CHECKS: Checks<Leg> = {
-  id, from: text(500), to: text(500), day, way: oneOf(WAYS), name: text(200), needs: bool, startTime: orNull(time), endTime: orNull(time), later: whole(0, 5),
+  id, from: text(500), to: text(500), day, way: oneOf(WAYS), name: text(200), home: (v) => (v === undefined ? null : text(200)(v)), needs: bool, startTime: orNull(time), endTime: orNull(time), later: whole(0, 5),
   price: orNull(money), currency: oneOf(CURRENCIES), basis: oneOf(['person', 'total']), company: text(200), link, note: text(20_000), rentalId: orNull(id), itemId: orNull(id)
 }
 /** The fields of a car to compare that somebody fills in. */

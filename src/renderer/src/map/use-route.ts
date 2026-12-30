@@ -4,7 +4,7 @@ import { metersBetween, routeOf, sameName, type Point, type RouteStop } from '..
 import { sameTown } from '../../../shared/names'
 import { NO_TRANSPORT, extrasOf, partsOf, type Extra, type Part, type Transport, type Way } from '../../../shared/transport'
 import type { Path, PathMode, Snapshot, Trip } from '../../../shared/types'
-import { hopsOf, type Hop } from '../../../shared/hops'
+import { fliesHome, homeHops, homeOf, hopsOf, type Hop } from '../../../shared/hops'
 import { useApp } from '../app-context'
 import { askAgain } from '../parts/ask-again'
 
@@ -51,8 +51,8 @@ export function aroundTrip(data: Snapshot, trip: Trip): Around {
 }
 
 /** The places a trip goes through and how it gets there, with what of it is on the map. New names are looked up by themselves. */
-export function useRoute(trip: Trip): TripRoute {
-  const { data, act, say } = useApp()
+export function useRoute(trip: Trip, /** A flight from or to home that is drawn all the way, by its key. */ away: string | null = null): TripRoute {
+  const { data } = useApp()
   const around = aroundTrip(data, trip)
   const { list, parts } = around
   const places = data.places.filter((p) => p.tripId === trip.id)
@@ -60,35 +60,45 @@ export function useRoute(trip: Trip): TripRoute {
   const seen = trip.destinations.split(',').map((n) => n.trim()).filter((n, i, all) => n && !list.some((s) => sameName(s.name, n)) && all.findIndex((o) => sameName(o, n)) === i)
   const names = JSON.stringify([...missing, ...seen.filter((name) => !places.some((p) => sameName(p.name, name)))])
   useEffect(() => lookFor([[trip.id, JSON.parse(names) as string[]]]), [trip.id, names])
-  useEffect(() => {
-    // Older versions could take a mountain for the town of the same name.
-    const key = 'again ' + trip.id
-    if (asked.has(key)) return
-    asked.add(key)
-    void window.planner.call('recheckPlaces', trip.id).then((r) => {
-      if (!r.ok || !r.value.length) return
-      const moved = r.value
-      say({
-        text: `${moved.map((m) => m.name).join(', ')} moved to the right spot on the map.`,
-        undo: () => { for (const m of moved) void act('setPlace', trip.id, m.name, m.from) }
-      })
-    })
-  }, [act, say, trip.id])
 
   const at = (name: string): Point | undefined => places.find((p) => sameName(p.name, name))
-  const hops = parts.map((part) => hopsOf(part, at(part.from) ?? null, at(part.to) ?? null, places))
+  const flight = parts.find((p) => p.key === away && fliesHome(p))
+  const home = useHome(data, trip, flight)
+  const hops = parts.map((part) => home && part === flight ? homeHops(part, home, at(part.from || part.to) ?? null, places) : hopsOf(part, at(part.from) ?? null, at(part.to) ?? null, places))
   const ways = usePaths(parts.flatMap((part, i) => (hops[i]!.length ? [{ part, hops: hops[i]! }] : [])))
   const passing: Passing[] = seen.flatMap((name) => { const p = at(name); return p ? [{ name, lat: p.lat, lon: p.lon, change: false }] : [] })
   for (const [i, part] of parts.entries()) for (const hop of hops[i]!) {
     // Where the part itself begins and ends there is a dot already.
     for (const [name, p] of [[hop.from, hop.a], [hop.to, hop.b]] as const) {
       if (!name || sameTown(name, part.from) || sameTown(name, part.to) || [...passing, ...list].some((o) => sameTown(o.name, name)) || passing.some((o) => metersBetween(o, p) < 1_000)) continue
-      passing.push({ name, lat: p.lat, lon: p.lon, change: true })
+      passing.push({ name, lat: p.lat, lon: p.lon, change: name !== home?.name })
     }
   }
   const route = routeOf(list, places)
   // A trip without a list of places goes by its own name, which is not always a place.
   return { ...around, route, passing, missing: missing.filter((name) => !sameName(name, trip.name)), ways }
+}
+
+/** Towns of flights that were looked up since the app started. Null when nothing has that name. */
+const stops = new Map<string, Point | null>()
+/** The parts of all trips, to see from their flights where home is. This trip comes first, then the latest ones. */
+const everyPart = (data: Snapshot, trip: Trip): Part[] =>
+  [trip, ...data.trips.filter((t) => t.id !== trip.id).sort((a, b) => b.startDate.localeCompare(a.startDate))].flatMap((t) => aroundTrip(data, t).parts)
+/** The town at home as far as the flights tell, to fill in for the next one. */
+export const knownHome = (data: Snapshot, trip: Trip, part: Part): string => homeOf(part, everyPart(data, trip))?.name ?? ''
+/** Where a flight from or to home begins or ends. When it doesn't say so itself, the other flights do. */
+function useHome(data: Snapshot, trip: Trip, flight: Part | undefined): { name: string; at: Point } | null {
+  const [, found] = useState(0)
+  const home = flight ? homeOf(flight, everyPart(data, trip)) : null
+  const name = home && !home.at && !stops.has(home.name) ? home.name : null
+  useEffect(() => {
+    if (!name) return
+    let gone = false
+    void window.planner.call('findStop', name).then((r) => { if (r.ok) stops.set(name, r.value); if (!gone) found((n) => n + 1) })
+    return () => { gone = true }
+  }, [name])
+  const at = home && (home.at ?? stops.get(home.name))
+  return home && at ? { name: home.name, at } : null
 }
 
 /** Has the app find these names. The ones that the search service gave no answer for are asked again later. */

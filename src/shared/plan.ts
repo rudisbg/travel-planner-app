@@ -21,8 +21,10 @@ const usualTime = ({ item, part }: Entry): string | null =>
 /** Where something without a time stands in its day: at the hour somebody dragged it to, or else when people usually do it. */
 export const aboutTime = (e: Entry): string | null => (canMove(e) && e.item.near) || usualTime(e)
 
+/** What could be at any time comes after the day and before the evening, and not after a bar at 23:00. */
+const BEFORE_EVENING = '17:59'
 const byTime = (a: Entry, b: Entry): number =>
-  (a.time ?? aboutTime(a) ?? '99').localeCompare(b.time ?? aboutTime(b) ?? '99') || Number(a.time !== null) - Number(b.time !== null) || a.item.createdAt.localeCompare(b.item.createdAt)
+  (a.time ?? aboutTime(a) ?? BEFORE_EVENING).localeCompare(b.time ?? aboutTime(b) ?? BEFORE_EVENING) || Number(a.time !== null) - Number(b.time !== null) || a.item.createdAt.localeCompare(b.item.createdAt)
 
 /** Whether somebody can drag it to another spot. What has a time stays in the order of time. */
 export const canMove = (e: Entry): boolean => e.part === 'start' && !e.time

@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { today, addDays, daysBetween } from '../../../shared/dates'
 import { toNumber } from '../../../shared/money'
+import { moveNight, shareNights } from '../../../shared/stays'
 import { sameName } from '../../../shared/spots'
 import type { FoundPlace, Trip, TripFields, ZoneGuess } from '../../../shared/types'
 import { TRIP_CHECKS, pick, tripProblems } from '../../../shared/validate'
+import { zoneNow, zoneText } from '../../../shared/zones'
 import { PRESET_COVERS, coverUrl, useApp } from '../app-context'
-import { DateField, Dialog, Field, ZoneSelect } from './controls'
+import { DateField, Dialog, Field } from './controls'
+import { Stepper } from './fields'
 import { plain } from './ItemForm'
 import { PlaceField } from './PlaceField'
+import { ZoneField } from './ZoneField'
 import { PHOTOS, shrink } from './shrink'
 import { useOnce } from './use-once'
 
 export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => void }) {
   const { act, say, go, data } = useApp()
   const [form, setForm] = useState<TripFields>(() => trip ? (pick(trip, TRIP_CHECKS) as unknown as TripFields) : {
-    name: '', startDate: '', endDate: '', destinations: '', people: 1, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, notes: ''
+    name: '', startDate: '', endDate: '', destinations: '', people: 1, timeZone: zoneNow(Intl.DateTimeFormat().resolvedOptions().timeZone), notes: ''
   })
   const [people, setPeople] = useState(String(form.people))
   const [error, setError] = useState('')
@@ -32,6 +36,11 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
     return () => { old = true; clearTimeout(timer) }
   }, [trip, name, destinations])
   const zone = !own && guess ? guess.zone : form.timeZone
+  // A new trip with several places asks how long it stays in each. They are shared out evenly until somebody changes that.
+  const stops = trip ? [] : destinations.split(',').map((s) => s.trim()).filter((s, i, all) => s && all.findIndex((o) => sameName(o, s)) === i)
+  const length = form.startDate && form.endDate ? Math.max(0, daysBetween(form.startDate, form.endDate)) : 0
+  const [chosen, setChosen] = useState<number[] | null>(null)
+  const nights = chosen?.length === stops.length && chosen.reduce((a, b) => a + b, 0) === length ? chosen : shareNights(length, stops.length)
   const file = useRef<HTMLInputElement>(null)
   const set = (changes: Partial<TripFields>): void => { setForm((f) => ({ ...f, ...changes })); setError(''); setMoving(false) }
   const [cover, setCover] = useState(trip?.cover ?? '')
@@ -59,7 +68,7 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
     const wrong = tripProblems(full)
     if (wrong.length) return setError(plain(wrong[0]!) + '.')
     if (shift && holds && along === undefined) return setMoving(true)
-    const done = !trip ? await act('addTrip', full) : along ? await act('moveTrip', trip.id, full, shift) : await act('changeTrip', trip.id, full)
+    const done = !trip ? await act('addTrip', full, stops.length > 1 ? stops.map((place, i) => ({ place, nights: nights[i]! })) : []) : along ? await act('moveTrip', trip.id, full, shift) : await act('changeTrip', trip.id, full)
     if (!done) return setMoving(false)
     const id = typeof done.value === 'string' ? done.value : trip!.id
     const names = full.destinations.split(',')
@@ -92,7 +101,7 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
   }
 
   return (
-    <Dialog title={trip ? 'Trip settings' : 'Start a new trip'} onClose={onClose} onSubmit={() => save()} changed={trip !== null && cover !== trip.cover} footer={asking && trip ? <>
+    <Dialog title={trip ? 'Edit trip' : 'Start a new trip'} onClose={onClose} onSubmit={() => save()} changed={trip !== null && cover !== trip.cover} footer={asking && trip ? <>
       <p className="ask">Remove {trip.name} and everything in it?</p>
       <button type="button" className="main-button" onClick={() => void remove()}>Remove the trip</button>
       <button type="button" className="plain-button" onClick={() => setAsking(false)}>Keep it</button>
@@ -116,17 +125,23 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
       <Field label="People going">{(id) => <input id={id} inputMode="numeric" value={people} onChange={(e) => { setPeople(e.target.value); setError('') }} />}</Field>
       <div className="field">
         <label htmlFor="trip-zone">Time zone there</label>
-        <ZoneSelect id="trip-zone" value={zone} onChange={(timeZone) => { setOwn(true); set({ timeZone }) }} />
+        <ZoneField id="trip-zone" value={zone} near={guess?.zone ?? zone} onChange={(timeZone) => { setOwn(true); set({ timeZone }) }} />
         <p className="hint" role="status">
           {!guess ? null
             : guess.zone === zone ? `${own ? 'Fits' : 'Picked from'} ${guess.from}.${guess.several ? ' That country has several time zones, so add a city under Places to be sure.' : ''}`
-              : <button type="button" className="link-button" onClick={() => { setOwn(false); set({ timeZone: guess.zone }) }}>Use {guess.zone.replaceAll('_', ' ')}, for {guess.from}</button>}
+              : <button type="button" className="link-button" onClick={() => { setOwn(false); set({ timeZone: guess.zone }) }}>Use {zoneText(guess.zone)}, for {guess.from}</button>}
         </p>
       </div>
       <Field label="Places" size="all">{(id) => (
         <PlaceField id={id} several value={form.destinations} near={data.places.find((p) => p.tripId === trip?.id) ?? null} placeholder="Bergen, Flåm, Oslo"
           onChange={(destinations) => set({ destinations })} onPick={(destinations, found) => { set({ destinations }); setAt((known) => [...known, found]) }} />
       )}</Field>
+      {stops.length > 1 && length > 0 && <fieldset className="field all share-nights">
+        <legend className="label">Nights in each place</legend>
+        {stops.map((place, i) => (
+          <Stepper key={place} label={place} less={`One night less in ${place}`} more={`One night more in ${place}`} onLess={() => setChosen(moveNight(nights, i, -1))} onMore={() => setChosen(moveNight(nights, i, 1))}>{String(nights[i])}</Stepper>
+        ))}
+      </fieldset>}
       <Field label="Notes" size="all">{(id) => <textarea id={id} value={form.notes} onChange={(e) => set({ notes: e.target.value })} />}</Field>
       {trip && <div className="field all">
         <span className="label">Photo</span>

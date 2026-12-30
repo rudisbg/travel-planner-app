@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { stayCost } from '../../../shared/costs'
 import { addDays, daysBetween, listDays, longDay } from '../../../shared/dates'
 import { money } from '../../../shared/money'
@@ -122,6 +122,7 @@ export function Stays({ trip }: { trip: Trip }) {
 /** All days of the trip, with a bar for each booked stay and each stop of the plan. */
 function Strip({ trip, plan, items }: { trip: Trip; plan: Plan; items: Item[] }) {
   const { gaps, twice } = coverage(trip, plan, items)
+  const bare = openStops(plan, items).filter((s) => !optionsOf(s, items).length).length
   const bars = [
     ...bookedIn(plan, items).filter((i) => i.startDate && i.endDate).map((i) => ({ id: i.id, from: i.startDate!, to: i.endDate!, look: 'booked', place: stayName(i), name: i.place ? i.title : '' })),
     ...openStops(plan, items).map((s) => {
@@ -132,23 +133,25 @@ function Strip({ trip, plan, items }: { trip: Trip; plan: Plan; items: Item[] })
   return (
     <TripDays trip={trip} label="Nights" least={84} className="nights" footer={
       <p role="status">
-        <b>{gaps.length ? `Nothing yet for the ${gaps.length === 1 ? 'night' : 'nights'} of ${listDays(gaps)}.` : 'Every night is covered.'}</b>
+        <b>{gaps.length ? `Nothing yet for the ${gaps.length === 1 ? 'night' : 'nights'} of ${listDays(gaps)}.` : bare ? `Every night has a place, ${bare} still ${bare === 1 ? 'needs' : 'need'} a stay.` : 'Every night is covered.'}</b>
         {twice.length > 0 && ` More than one choice for ${listDays(twice)}.`}
       </p>
     }>{(days) => {
-      const at = (day: string): number => Math.min(Math.max(daysBetween(days[0]!, day), 0), days.length) + 1
+      // Each day has three parts, so the last stay reaches into the first part of the last day and "Check out" fits after it.
+      const at = (day: string, part = 0): number => Math.min(Math.max(daysBetween(days[0]!, day) * 3 + part, 0), days.length * 3) + 1
+      const until = (b: { to: string }): number => at(b.to, b.to === trip.endDate ? 1 : 0)
       return (
-        <div className="cells night-bars">
-          {bars.filter((b) => at(b.to) > at(b.from)).map((b) => {
-            const goesOn = b.from < days[0]!, runsOut = b.to > addDays(days.at(-1)!, 1)
+        <div className="cells night-bars" style={{ '--n': days.length * 3 } as CSSProperties}>
+          {bars.filter((b) => until(b) > at(b.from)).map((b) => {
+            const goesOn = b.from < days[0]!, edge = addDays(days.at(-1)!, 1), runsOut = b.to > edge || (b.to === edge && edge === trip.endDate)
             // The name is written once, in the week where the stay begins.
             return (
-              <div key={b.id} className={`night-bar ${b.look}${goesOn ? ' cut-left' : ''}${runsOut ? ' cut-right' : ''}`} style={{ gridColumn: `${at(b.from)} / ${at(b.to)}` }} title={[b.place, b.name, b.look === 'booked' ? 'booked' : 'not booked yet'].filter(Boolean).join(', ')}>
+              <div key={b.id} className={`night-bar ${b.look}${goesOn ? ' cut-left' : ''}${runsOut ? ' cut-right' : ''}`} style={{ gridColumn: `${at(b.from)} / ${until(b)}` }} title={[b.place, b.name, b.look === 'booked' ? 'booked' : 'not booked yet'].filter(Boolean).join(', ')}>
                 {!goesOn && <><b>{b.place}</b><span>{b.name}</span>{b.look !== 'booked' && <i>Not booked yet</i>}</>}
               </div>
             )
           })}
-          {days.includes(trip.endDate) && bars.some((b) => b.to === trip.endDate) && <div className="check-out" style={{ gridColumn: `${at(trip.endDate)} / span 1` }}>Check out</div>}
+          {days.includes(trip.endDate) && bars.some((b) => b.to === trip.endDate) && <div className="check-out" style={{ gridColumn: `${at(trip.endDate, 1)} / span 2` }}>Check out</div>}
         </div>
       )
     }}</TripDays>
@@ -220,7 +223,7 @@ function StopCard({ trip, stop, stops, options }: { trip: Trip; stop: Stop; stop
           <PlaceField label="Place" value={place} near={data.places.find((p) => p.tripId === trip.id) ?? null} placeholder="Town or area" onChange={setPlace} onDone={keepPlace} onPick={(name, at) => { setPlace(name); void act('setPlace', trip.id, name, { lat: at.lat, lon: at.lon }).then(() => { if (name !== stop.place) change({ place: name }) }) }} />
         </div>
         <Stepper label="Arrive" less="Arrive a day earlier" more="Arrive a day later" onLess={() => move(addDays(stop.startDate, -1), stop.endDate)} onMore={() => move(addDays(stop.startDate, 1), stop.endDate)}>{longDay(stop.startDate)}</Stepper>
-        <Stepper label="Nights" less="One night less" more="One night more" onLess={() => move(stop.startDate, addDays(stop.endDate, -1))} onMore={() => move(stop.startDate, addDays(stop.endDate, 1))}>{String(nights)}</Stepper>
+        <Stepper label="Nights" less="One night less" more="One night more" onLess={() => move(stop.startDate, addDays(stop.endDate, -1))} onMore={() => move(stop.startDate, addDays(stop.endDate, 1))} onType={(n) => move(stop.startDate, addDays(stop.startDate, n))}>{String(nights)}</Stepper>
         <div className="stepper"><span className="label">Leave</span><div><b className="num">{longDay(stop.endDate)}</b></div></div>
         <label className="stop-kind"><span className="label">Kind of stay</span>
           <select value={stop.lodging} onChange={(e) => change({ lodging: e.target.value as Lodging })}>{LODGINGS.map((l) => <option key={l} value={l}>{LODGING_LABEL[l]}</option>)}</select>

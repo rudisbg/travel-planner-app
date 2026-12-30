@@ -12,7 +12,7 @@ declare global {
 export type Tab = 'overview' | 'calendar' | 'stays' | 'transport' | 'map' | 'recap' | 'memories'
 /** Where a trip opens: with its recap once it is over. */
 export const firstTab = (trip: Trip): Tab => (trip.endDate < today() ? 'recap' : 'overview')
-export type Place = { at: 'trips' } | { at: 'settings' } | { at: 'trip'; id: string; tab: Tab; itemId?: string; part?: string }
+export type Place = { at: 'trips' } | { at: 'settings'; /** The page of a trip that it was opened from. */ from?: Extract<Place, { at: 'trip' }> } | { at: 'trip'; id: string; tab: Tab; itemId?: string; part?: string; /** A plan that gets its place on the map with the next click. */ pin?: string }
 export interface Toast { text: string; bad?: boolean; undo?: () => void }
 
 export interface AppContext {

@@ -8,7 +8,7 @@ import { NO_TRANSPORT, type Transport } from '../shared/transport'
 import { MAX_PLANS } from '../shared/stays'
 import { sameName as same, type Point, type SpotFields } from '../shared/spots'
 import type {
-  Batch, Item, ItemFields, Memories, Path, Photo, PlaceAt, Placing, Plan, Proposal, Removable, Settings, Snapshot, Source, Spot, Stop, StopFields, Ticket, Trail, Trip, TripFields
+  Batch, Item, ItemFields, Memories, Path, Photo, PlaceAt, PlaceNights, Placing, Plan, Proposal, Removable, Settings, Snapshot, Source, Spot, Stop, StopFields, Ticket, Trail, Trip, TripFields
 } from '../shared/types'
 import { TRAVEL_KINDS } from '../shared/types'
 import {
@@ -77,6 +77,9 @@ const only = <K extends string>(from: Partial<Record<K, unknown>>, keys: K[]): R
 
 /** What is kept as files beside the database. */
 export const SUBFOLDERS = ['tickets', 'covers', 'photos']
+
+/** How many safety copies are kept, and for how many days something that was removed. */
+const COPIES = 3, KEPT_DAYS = 30
 
 /** Holds all trip data: one SQLite file, with tickets and photos beside it. */
 export class Store {
@@ -258,14 +261,25 @@ export class Store {
 
   // ---------- trips and items ----------
 
-  addTrip(fields: TripFields, origin: Origin = YOU): Trip {
+  /** With the nights in each place, its first plan already has a stop for each. */
+  addTrip(fields: TripFields, origin: Origin = YOU, stays: PlaceNights[] = []): Trip {
     refuse(tripProblems(fields))
+    if (stays.some((s) => !Number.isInteger(s.nights) || s.nights < 0) || addDays(fields.startDate, stays.reduce((sum, s) => sum + s.nights, 0)) > fields.endDate) throw new UserError('That is more nights than the trip has.')
     const now = new Date().toISOString()
     const id = randomUUID()
     const cover = COVERS[this.all<{ n: number }>('SELECT count(*) AS n FROM trips')[0]!.n % COVERS.length]!
-    this.insert('trips', { id, ...only(fields, TRIP_KEYS), name: fields.name.trim(), cover, ...origin, createdAt: now, updatedAt: now })
-    this.insert('plans', { id: randomUUID(), tripId: id, createdAt: now })
-    return this.trip(id)
+    return this.transaction(() => {
+      this.insert('trips', { id, ...only(fields, TRIP_KEYS), name: fields.name.trim(), cover, ...origin, createdAt: now, updatedAt: now })
+      const plan = this.insertPlan(id)
+      let day = fields.startDate
+      for (const { place, nights } of stays) {
+        if (!nights) continue
+        const startDate = day
+        day = addDays(day, nights)
+        this.insertStop(plan, { place, startDate, endDate: day, lodging: 'room' })
+      }
+      return this.trip(id)
+    })
   }
 
   changeTrip(id: string, changes: Partial<TripFields>): void {
@@ -402,16 +416,6 @@ export class Store {
     this.insert('places', { tripId, name: name.trim(), lat: at.lat, lon: at.lon, source })
   }
 
-  /** Places that were put on the map before the app looked for towns first. */
-  oldPlaces(tripId: string): PlaceAt[] {
-    return this.all<PlaceAt>("SELECT tripId, name, lat, lon FROM places WHERE tripId = ? AND source = 'old'", tripId)
-  }
-
-  /** Remembers that a place was looked at again. */
-  checkedPlace(tripId: string, name: string): void {
-    this.db.prepare("UPDATE places SET source = 'found' WHERE tripId = ? AND name = ?").run(tripId, name)
-  }
-
   /** A way over the map that was found before. */
   path(key: string): Path | undefined {
     const found = this.all<{ data: string }>('SELECT data FROM paths WHERE key = ?', key)[0]
@@ -474,6 +478,65 @@ export class Store {
     this.trip(tripId)
     refuse(memoryProblems(memories))
     this.savePiece('memories', tripId, memories)
+  }
+
+  /**
+   * Deletes what was removed more than 30 days ago and can't be brought back anymore, and all but the last few safety
+   * copies. Runs at the start, before the files that nothing uses anymore go.
+   */
+  clearOld(now = new Date()): void {
+    this.transaction(() => this.clearRemoved(new Date(now.getTime() - KEPT_DAYS * 86_400_000).toISOString()))
+    this.dropCopies('before-update', /^trips \d{4}-\d\d-\d\dT[\dZ-]+ v\d+\.db$/)
+    this.dropCopies('before-restore', /^Travel planner backup \d{4}-\d\d-\d\d \d{6}$/)
+  }
+
+  /** The names hold the date and time, so the last ones by name are the newest. Anything else in the folder stays. */
+  private dropCopies(sub: string, name: RegExp): void {
+    const folder = join(this.folder, sub)
+    if (!existsSync(folder)) return
+    for (const old of readdirSync(folder).filter((f) => name.test(f)).sort().slice(0, -COPIES)) rmSync(join(folder, old), { recursive: true, force: true })
+  }
+
+  private clearRemoved(before: string): void {
+    const run = (sql: string, ...values: SQLInputValue[]): void => { this.db.prepare(sql).run(...values) }
+    const old = 'deletedAt IS NOT NULL AND deletedAt < ?'
+    const ids = (sql: string, ...values: SQLInputValue[]): string[] => this.all<{ id: string }>(sql, ...values).map((r) => r.id)
+    const trips = ids(`SELECT id FROM trips WHERE ${old}`, before)
+    // The transport tab gives something that was booked before its old entry back, with its tickets.
+    const known = new Set(Object.values(this.pieces<Transport>('transport')).flatMap((t) => [...t.legs, ...t.rentals].flatMap((x) => x.itemId ?? [])))
+    const items = [
+      ...ids(`SELECT id FROM items WHERE ${old}`, before).filter((id) => !known.has(id)),
+      // Stays to compare are never removed themselves, but go away with their stop or plan. A booked one stays.
+      ...ids(`SELECT items.id FROM items JOIN stops ON stops.id = items.stopId JOIN plans ON plans.id = stops.planId
+        WHERE items.booked = 0 AND items.deletedAt IS NULL AND (stops.deletedAt < ? OR plans.deletedAt < ?)`, before, before),
+      ...trips.flatMap((id) => ids('SELECT id FROM items WHERE tripId = ?', id))
+    ]
+    for (const id of new Set(items)) {
+      // What was dragged behind it stands behind the thing before it now.
+      run('UPDATE items SET behind = (SELECT behind FROM items WHERE id = ?) WHERE behind = ?', id, id)
+      run('UPDATE spots SET itemId = NULL WHERE itemId = ?', id)
+      run('UPDATE stops SET pickedId = NULL WHERE pickedId = ?', id)
+      run('DELETE FROM tickets WHERE itemId = ?', id)
+      run('DELETE FROM proposals WHERE targetId = ?', id)
+      run('DELETE FROM items WHERE id = ?', id)
+    }
+    for (const id of ids(`SELECT id FROM spots WHERE ${old}`, before)) {
+      run('DELETE FROM proposals WHERE targetId = ?', id)
+      run('DELETE FROM spots WHERE id = ?', id)
+    }
+    const plans = ids(`SELECT id FROM plans WHERE ${old}`, before)
+    const stops = [...ids(`SELECT id FROM stops WHERE ${old}`, before), ...plans.flatMap((id) => ids('SELECT id FROM stops WHERE planId = ?', id))]
+    for (const id of new Set(stops)) {
+      run('UPDATE items SET stopId = NULL WHERE stopId = ?', id)
+      run('DELETE FROM stops WHERE id = ?', id)
+    }
+    for (const id of plans) run('DELETE FROM plans WHERE id = ?', id)
+    for (const id of trips) {
+      run('DELETE FROM stops WHERE planId IN (SELECT id FROM plans WHERE tripId = ?)', id)
+      for (const table of ['plans', 'spots', 'places', 'transport', 'memories']) run(`DELETE FROM ${table} WHERE tripId = ?`, id)
+      run('DELETE FROM proposals WHERE targetId = ?', id)
+      run('DELETE FROM trips WHERE id = ?', id)
+    }
   }
 
   /** Deletes photos and tickets that nothing uses anymore. Taking one off leaves its file, so that can be undone until the next start. */

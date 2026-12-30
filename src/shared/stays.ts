@@ -118,4 +118,13 @@ export function searchLinks(stop: Stop, people: number): { label: string; url: s
   ]
 }
 
+/** Shares the nights of a trip between its places, the first ones one more when they don't come out even. */
+export const shareNights = (nights: number, places: number): number[] => Array.from({ length: places }, (_, i) => Math.floor(nights / places) + (i < nights % places ? 1 : 0))
+
+/** Gives a place one night more or less. The next place that has one to give or can take one makes up for it, or else the one before. */
+export function moveNight(nights: number[], at: number, by: 1 | -1): number[] {
+  const other = [...nights.keys()].filter((i) => i !== at && (by < 0 || nights[i]! > 0)).sort((a, b) => Number(a < at) - Number(b < at) || Math.abs(a - at) - Math.abs(b - at))[0]
+  return other === undefined || nights[at]! + by < 0 ? nights : nights.map((n, i) => (i === at ? n + by : i === other ? n - by : n))
+}
+
 export const nightsIn = (stop: Dates): number => daysBetween(stop.startDate, stop.endDate)

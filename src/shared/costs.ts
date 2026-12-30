@@ -19,7 +19,7 @@ export interface StayCost {
 type Priced = Pick<ItemFields, 'kind' | 'startDate' | 'endDate' | 'price' | 'currency' | 'basis' | 'people'>
 
 /** Nights always come from the dates, so they are never typed in. */
-export function nightsOf(item: Pick<ItemFields, 'startDate' | 'endDate'>): number {
+function nightsOf(item: Pick<ItemFields, 'startDate' | 'endDate'>): number {
   return item.startDate && item.endDate ? Math.max(0, daysBetween(item.startDate, item.endDate)) : 0
 }
 

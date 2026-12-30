@@ -71,7 +71,12 @@ button:disabled { cursor: default; opacity: .55; }
 /* Three across, and as tall as lets two rows fit in the window. */
 .trip-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(max(300px, calc((100vh - 196px) / 2)), auto); gap: 20px; }
 .trip-grid.past { grid-auto-rows: auto; }
-.trip-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.trip-card { position: relative; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+/* A click anywhere on the card opens the trip. */
+.trip-card h3 button::after { content: ''; position: absolute; inset: 0; border-radius: var(--round); }
+.trip-card h3 button:focus-visible { outline: 0; }
+.trip-card h3 button:focus-visible::after { outline: 3px solid var(--text); outline-offset: -5px; }
+.trip-card:hover { background: var(--chosen); }
 .trip-card img { display: block; width: 100%; flex: 1 1 150px; min-height: 0; height: 150px; object-fit: cover; }
 .trip-card .body { padding: 14px 18px 18px; }
 .trip-card h3 { font-size: 25px; font-weight: 800; line-height: 1.2; }
@@ -180,8 +185,8 @@ button:disabled { cursor: default; opacity: .55; }
 .pin-group { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: var(--booked-fill); color: var(--booked-text); font-size: 17px; font-weight: 800; box-shadow: 0 2px 4px rgb(0 0 0 / .35); }
 .pin-group:hover { filter: brightness(1.12); }
 .stop-dot { display: block; position: relative; width: 18px; height: 18px; padding: 0; border: 0; background: none; }
-.stop-dot i { display: block; width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--route); background: var(--card); }
-.stop-dot.booked i { background: var(--booked-fill); }
+.stop-dot i { display: block; width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--dot); background: var(--card); box-shadow: var(--dot-shade); }
+.stop-dot.booked i { background: var(--dot-fill); }
 .stop-dot b { position: absolute; left: 50%; top: 18px; translate: -50% 0; font-size: 18px; font-weight: 800; white-space: nowrap; color: var(--route); text-shadow: 0 0 3px var(--land), 0 0 3px var(--land), 0 0 3px var(--land), 0 0 4px var(--land), 0 0 4px var(--land); }
 .stop-dot.change, .stop-dot.change i { width: 11px; height: 11px; }
 .stop-dot.change b { top: 10px; font-size: 14px; font-weight: 700; }
@@ -196,12 +201,15 @@ button:disabled { cursor: default; opacity: .55; }
 .spot-card .note { max-height: 110px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .steps { padding-left: 22px; list-style: decimal; display: flex; flex-direction: column; gap: 8px; }
 .spot-card .row { margin-top: 10px; gap: 4px 18px; }
+.day-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-height: 176px; overflow-y: auto; margin: 8px 0; padding: 2px; }
+.day-buttons button { min-height: 38px; padding: 0 4px; }
 
 /* calendar */
 .quick label { display: block; font-size: 22px; font-weight: 800; margin-bottom: 8px; }
 .quick .row > input { flex: 1 1 320px; min-width: 0; height: 52px; padding: 0 16px; border: var(--field-edge) solid var(--field-line); border-radius: var(--button-round); background: var(--field); font-size: 20px; }
 .quick .main-button { min-height: 52px; padding: 0 28px; font-size: 18px; }
-.reading { min-height: 34px; margin-top: 10px; gap: 8px; }
+.reading { gap: 8px; }
+.reading:not(:empty) { margin-top: 10px; }
 .chip { background: var(--leaf); color: var(--leaf-text); border-radius: 8px; padding: 4px 10px; font-weight: 700; }
 .chip span { font-weight: 500; }
 /* the days of a trip, in the Calendar, Stays and Transport tabs */
@@ -215,7 +223,7 @@ button:disabled { cursor: default; opacity: .55; }
 .between { position: absolute; inset: 0; }
 .between i + i { border-left: 1px solid var(--card-line); }
 .heads { position: relative; }
-.heads > div { min-height: 36px; padding: 5px 4px 3px 12px; font-weight: 600; white-space: nowrap; overflow: hidden; }
+.heads > div { min-height: 36px; padding: 5px 4px 3px 12px; font-weight: 600; line-height: 1.25; overflow: hidden; }
 .heads b { font-size: 20px; font-weight: 800; }
 .bodies { position: relative; }
 .bodies > div { min-height: 96px; padding: 4px 6px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -256,7 +264,7 @@ button:disabled { cursor: default; opacity: .55; }
 @container (max-width: 300px) { .night-bar i { display: none; } }
 .night-bar.picked { background: var(--card); border: 2px dashed var(--main); padding: 0 9px; }
 .night-bar.open { background: var(--missing); color: var(--missing-link); }
-.check-out { align-self: center; padding: 0 12px; font-weight: 600; color: var(--text-soft); white-space: nowrap; }
+.check-out { align-self: center; padding: 0 2px 0 10px; font-weight: 600; line-height: 1.1; color: var(--text-soft); }
 .days.nights > p { padding: 9px 14px; border-top: 1px solid var(--card-line); }
 .event { width: 100%; min-height: 56px; text-align: left; padding: 7px 9px; border: var(--field-edge) solid var(--field-line); border-radius: 8px; background: var(--field); line-height: 1.25; }
 .event.booked { border-color: var(--booked-fill); background: var(--booked-fill); color: var(--booked-text); }
@@ -275,6 +283,7 @@ button:disabled { cursor: default; opacity: .55; }
 .details .info { margin-top: 8px; max-width: 56ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .facts-list { flex: 1 1 340px; min-width: 0; display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 5px 14px; align-content: start; }
 .facts-list dd { font-weight: 700; overflow-wrap: anywhere; }
+.facts-list dd .pin-it:not(:first-child) { margin-left: 12px; }
 .facts-list dd small { display: block; font-weight: 500; font-size: 15px; }
 .details .buttons { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 10px; }
 .ticket { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: baseline; }
@@ -301,6 +310,10 @@ button:disabled { cursor: default; opacity: .55; }
 .stepper > div { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .stepper .plain-button { width: 44px; padding: 0; font-size: 20px; }
 .stepper b { min-width: 26px; text-align: center; }
+.stepper input { width: 52px; min-height: 44px; padding: 4px; border: var(--field-edge) solid var(--field-line); border-radius: var(--button-round); background: var(--field); text-align: center; font-weight: 700; }
+.share-nights { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.share-nights legend { margin-bottom: 4px; }
+.share-nights .stepper .label { font-weight: 600; overflow-wrap: anywhere; }
 .links { gap: 4px 20px; }
 .options-wrap { overflow-x: auto; }
 .options { width: 100%; min-width: 760px; border-collapse: collapse; }
@@ -341,6 +354,8 @@ button:disabled { cursor: default; opacity: .55; }
 .place-field li[aria-selected='true'] { box-shadow: inset 0 0 0 2px var(--text); }
 .place-field li b, .place-field li small { display: block; }
 .place-field li small { font-size: 14px; color: var(--text-soft); }
+.zone-field ul { max-height: 270px; overflow-y: auto; }
+.zone-field .nothing { cursor: default; background: none; }
 
 /* transport */
 .around-top > .days { display: flex; flex-direction: column; }
@@ -363,7 +378,7 @@ button:disabled { cursor: default; opacity: .55; }
 .stop-line b { display: block; font-size: 21px; font-weight: 800; overflow-wrap: anywhere; }
 .stop-line small, .part-line small { display: block; font-size: 14px; text-wrap: balance; }
 .stop-line .tickets { color: var(--link); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; margin-top: 2px; }
-.stop-line i { position: absolute; left: 15px; top: 10px; width: 22px; height: 22px; border: 4px solid var(--route); border-radius: 50%; background: var(--card); z-index: 1; }
+.stop-line i { position: absolute; left: 15px; top: 10px; width: 22px; height: 22px; border: 4px solid var(--dot); border-radius: 50%; background: var(--card); z-index: 1; }
 .stop-line::before, .part-line::before { content: ''; position: absolute; left: 24px; top: 0; bottom: 0; border-left: 4px solid var(--route); }
 .part-line { display: flex; align-items: center; gap: 10px; min-height: 76px; padding: 7px 10px 7px 4px; }
 .part-line > svg { flex: none; width: 44px; height: 44px; padding: 10px; border-radius: 50%; background: var(--picked-fill); position: relative; z-index: 1; }
@@ -609,7 +624,7 @@ p + .setting { margin-top: 10px; }
 .colours i[data-look='map'] { background: linear-gradient(90deg, var(--water) 34%, var(--map-height-3) 34% 67%, var(--main) 67%); }
 
 /* messages */
-.toast { position: fixed; z-index: 10; left: 50%; bottom: 24px; translate: -50% 0; max-width: min(680px, calc(100vw - 48px)); display: flex; align-items: center; gap: 16px; padding: 12px 14px 12px 20px; border-radius: 12px; background: var(--toast); color: #fff; font-weight: 600; box-shadow: 0 6px 24px rgb(0 0 0 / .4); }
+.toast { position: fixed; z-index: 10; right: 24px; bottom: 24px; max-width: min(460px, calc(100vw - 48px)); display: flex; align-items: center; gap: 16px; padding: 12px 14px 12px 20px; border-radius: 12px; background: var(--toast); color: #fff; font-weight: 600; box-shadow: 0 6px 24px rgb(0 0 0 / .4); }
 .toast.bad { background: #7a200a; }
 .toast button { flex: none; min-height: 36px; padding: 0 10px; border: 0; border-radius: 5px; background: rgb(255 255 255 / .16); color: #fff; font-weight: 700; }
 

@@ -4,7 +4,7 @@ import { sameTown } from './names'
 /** The line through a trip: where you stay, with a square for everything that takes you further, at its real time. */
 
 /** Where a time lies in its day. The day is drawn from 6 in the morning to midnight, because little happens before. */
-export const hourOf = (time: string): number => {
+const hourOf = (time: string): number => {
   const [h, m] = time.split(':').map(Number)
   return Math.min(1, Math.max(0, (h! + m! / 60 - 6) / 18))
 }

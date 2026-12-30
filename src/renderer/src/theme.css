@@ -10,6 +10,8 @@
   --cover-shade: 15 28 20;
   /* The Map look draws the way with an edge around it. */
   --route-case: none;
+  /* The ring of the dots on the map, and what goes around it. */
+  --dot: var(--map-ink); --dot-fill: var(--booked-fill); --dot-shade: none;
 }
 [data-look='map'] {
   --font: 'Figtree', 'Segoe UI', sans-serif;
@@ -18,7 +20,10 @@
   --field-edge: 1.5px;
   --shadow: 20 28 50;
   --cover-shade: 20 26 44;
+  --dot: var(--map-ink); --dot-fill: var(--dot); --dot-shade: 0 0 0 2.5px var(--route-case), 0 1px 6px 2px rgb(var(--shadow) / .4);
 }
+/* On a dark map the light colour of the buttons stands out. */
+[data-look='map']:is([data-colour='night'], [data-colour='campfire']) { --dot: var(--main); }
 
 /* ---------- Classic ---------- */
 
@@ -145,7 +150,7 @@
   --bar-mark: #ffffff; --main: #97441f; --main-text: #ffffff; --plain: #f8e6d8; --plain-text: #4a2314; --card: #fffcf7; --card-line: #f0dfd0;
   --edge: 0 solid transparent; --text: #4a2314; --text-soft: #735042; --link: #97441f; --icon: #4a2314; --booked: #4a2314; --booked-fill: #97441f;
   --booked-text: #ffffff; --picked-fill: #e0beaa; --chosen: #fbefe4; --line: #ecd3c2; --line-text: #4a2314; --leaf: #f8e6d8; --leaf-text: #4a2314;
-  --missing: #e9edea; --missing-icon: #0b6272; --missing-link: #095664; --warn: #095664; --field: #ffffff; --field-line: #b48569; --land: #f5e6cd;
+  --missing: #fbe9a0; --missing-icon: #7a5600; --missing-link: #5f4300; --warn: #9a1212; --field: #ffffff; --field-line: #b48569; --land: #f5e6cd;
   --water: #aad3d2; --route: #0b6272; --route-case: #fffaf2; --toast: #30170d; --star: #7a4a10; --on-route: #ffffff; --map-land: #f5e6cd;
   --map-town: #e9d0b0; --map-wood: #cfd4ad; --map-sand: #f0e0b6; --map-ice: #f5e8dc; --map-water: #aad3d2; --map-shore: #3f8487;
   --map-heights: #dba97e; --map-border: #7a3f5c; --map-road: #ffffff; --map-road-edge: #c0a890; --map-main: #f4d2a2; --map-main-edge: #b08a6b;
@@ -306,7 +311,7 @@
 :root[data-look='map'][data-colour='terracotta'][data-contrast='strong'] {
   --card: #ffffff; --text: #000000; --text-soft: #34241e; --on-ground: #000000; --on-ground-soft: #000000; --on-ground-link: #000000; --bar: #622c14;
   --main: #622c14; --plain-text: #000000; --card-line: #735042; --link: #622c14; --icon: #000000; --booked: #000000; --booked-fill: #622c14;
-  --line-text: #000000; --leaf-text: #000000; --missing-link: #05343c; --warn: #063841; --field: #ffffff; --field-line: #4a2314;
+  --line-text: #000000; --leaf-text: #000000; --missing-link: #422f00; --warn: #6a0c0c; --field: #ffffff; --field-line: #4a2314;
 }
 
 :root[data-look='map'][data-colour='forest'][data-contrast='strong'] {

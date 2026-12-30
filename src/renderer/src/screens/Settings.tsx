@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { DATE_FORMATS, dateStyle, fullDay } from '../../../shared/dates'
 import type { Colour, Look, UpdateState } from '../../../shared/types'
-import { firstTab, useApp } from '../app-context'
+import { firstTab, useApp, type Place } from '../app-context'
 import { Bar } from '../parts/Bar'
 import { Choices, CurrencySelect } from '../parts/controls'
 import { NOTES, NotesList } from '../parts/PatchNotes'
@@ -23,7 +23,7 @@ function updateText(update: UpdateState): string {
   }
 }
 
-export function SettingsPage() {
+export function SettingsPage({ from }: { from: Extract<Place, { at: 'trip' }> | undefined }) {
   const { data, update, act, say, go } = useApp()
   const { settings: s, batches } = data
   const [version, setVersion] = useState('')
@@ -59,8 +59,10 @@ export function SettingsPage() {
   const samples = SAMPLES.map((sample) => ({ sample, trip: data.trips.find((t) => t.name === sample.trip.name) }))
   const missing = samples.filter((s) => !s.trip).map((s) => s.sample)
 
+  const back = data.trips.find((t) => t.id === from?.id)
+
   return <>
-    <Bar at="settings" title="Settings" />
+    <Bar at="settings" title="Settings" back={from && back && <button className="main-button" onClick={() => go(from)}>Back to {back.name}</button>} />
     <main className="page stack settings">
       <Heading>How it looks</Heading>
       <section className="card">

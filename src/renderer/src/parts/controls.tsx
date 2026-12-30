@@ -224,17 +224,6 @@ export function PriceInput({ id, value, placeholder, onChange }: { id: string; v
   return <input id={id} inputMode="decimal" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} onBlur={tidy} />
 }
 
-const ZONES = Intl.supportedValuesOf('timeZone')
-export function ZoneSelect({ id, value, onChange, none }: { id: string; value: string; onChange: (zone: string) => void; none?: string }) {
-  return (
-    <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
-      {none && <option value="">{none}</option>}
-      {!none && !ZONES.includes(value) && <option value={value}>{value}</option>}
-      {ZONES.map((z) => <option key={z} value={z}>{z.replaceAll('_', ' ')}</option>)}
-    </select>
-  )
-}
-
 export const CurrencySelect = ({ id, value, onChange }: { id: string; value: string; onChange: (currency: string) => void }) => (
   <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>{CURRENCIES.map((c) => <option key={c} value={c}>{currencyName(c)}</option>)}</select>
 )

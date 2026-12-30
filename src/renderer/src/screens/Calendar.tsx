@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { categoryLine, categoryOf } from '../../../shared/categories'
+import { ACTIVITY_KINDS, categoryLine, categoryOf } from '../../../shared/categories'
 import { dayRange, longDay, shortDay, today } from '../../../shared/dates'
 import { endsAtNight, entriesOn, nightBlocks, outsideTrip, stayName, type Entry } from '../../../shared/plan'
 import { money } from '../../../shared/money'
@@ -9,6 +9,7 @@ import { KIND_LABEL, TRAVEL_KINDS, type Item, type Trip } from '../../../shared/
 import { minutesUnderway, spell, sureZones, zonesOf } from '../../../shared/where'
 import { useApp, useExchange } from '../app-context'
 import { Choices } from '../parts/controls'
+import { lightUp } from '../parts/light-up'
 import { costLines } from '../parts/cost-text'
 import { iconOfWay } from '../parts/Icon'
 import { TripDays, useTripLine } from '../parts/TripLine'
@@ -27,7 +28,7 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
   const [exporting, setExporting] = useState(false)
   const details = useRef<HTMLElement>(null)
   useEffect(() => { if (openItem) { setPicked(openItem); setShow('all') } }, [openItem])
-  useEffect(() => { if (openItem) details.current?.scrollIntoView({ block: 'nearest' }) }, [openItem])
+  useEffect(() => { if (openItem) { details.current?.scrollIntoView({ block: 'nearest' }); lightUp(openItem) } }, [openItem])
 
   // Stays that are still being compared live in the Stays tab.
   const items = data.items.filter((i) => i.tripId === trip.id && (i.kind !== 'stay' || i.booked))
@@ -38,6 +39,8 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
     setPicked(id)
     requestAnimationFrame(() => details.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
   }
+
+  const added = (id: string): void => { setPicked(id); setShow('all'); lightUp(id) }
 
   // Whatever takes you further is on the line under the days, and everything else is in its day.
   const onMap = useOnMap()
@@ -68,7 +71,7 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
       <WeekSheet trip={trip} showDay={current?.startDate ?? null} under={current !== undefined || exporting} onDay={onDay} picked={picked} pick={pick} when={when} arrange={arrange}
         gaps={show === 'all' ? aroundTrip(data, trip).parts.filter((p) => p.state === 'gap' && trip.endDate >= today()).map((p) => ({ key: p.key, day: p.day, title: partTitle(p), open: () => go({ at: 'trip', id: trip.id, tab: 'transport', part: p.key }) })) : []}
         nights={nights.map((b) => ({ key: b.from, from: b.from, to: b.to, name: b.stay ? b.stay.title : 'No stay booked yet', booked: Boolean(b.stay), pressed: b.stay?.id === picked && b.stay !== null, open: () => (b.stay ? pick(b.stay.id) : go({ at: 'trip', id: trip.id, tab: 'stays' })) }))}>
-        <QuickAdd trip={trip} onAdded={(id) => { setPicked(id); setShow('all') }} />
+        <QuickAdd trip={trip} onAdded={added} />
         <Choices label="Show" options={[['all', 'All'], ['booked', 'Booked'], ['planned', 'Planned']]} value={show} onPick={setShow} />
         <button className="plain-button" onClick={() => editItem(trip, null)}>Add with details</button>
         <button className="plain-button" aria-expanded={exporting} onClick={() => setExporting(!exporting)}>Export to Google Calendar</button>
@@ -85,7 +88,7 @@ export function Calendar({ trip, openItem }: { trip: Trip; openItem?: string }) 
 
   return (
     <div className="stack">
-      <QuickAdd trip={trip} onAdded={(id) => { setPicked(id); setShow('all') }} />
+      <QuickAdd trip={trip} onAdded={added} />
 
       <div className="row">
         <Choices label="Show" options={[['all', 'All'], ['booked', 'Booked'], ['planned', 'Planned']]} value={show} onPick={setShow} />
@@ -181,7 +184,7 @@ function QuickAdd({ trip, onAdded }: { trip: Trip; onAdded: (id: string) => void
 }
 
 function Details({ trip, item }: { trip: Trip; item: Item }) {
-  const { act, data, editItem, removeItem, say } = useApp()
+  const { act, data, editItem, go, removeItem, say } = useApp()
   const cost = costLines(item, trip.people, useExchange())
   const when = (day: string | null, at: string | null): string => [day && longDay(day), at].filter(Boolean).join(', ')
   const end = when(item.endDate === item.startDate ? null : item.endDate, item.endTime)
@@ -191,6 +194,7 @@ function Details({ trip, item }: { trip: Trip; item: Item }) {
   const zone = (z: string): string => (z !== trip.timeZone || zones.start !== zones.end ? ` (${z.split('/').at(-1)!.replaceAll('_', ' ')} time)` : '')
   const under = travels && sureZones(item, places) ? minutesUnderway(item, zones) : null
   const line = item.startDate ? when(item.startDate, item.startTime) + (item.startTime ? zone(zones.start) : '') + (end ? ` to ${end}${item.endTime ? zone(zones.end) : ''}` : '') : 'No day yet'
+  const unpinned = ACTIVITY_KINDS.includes(item.kind) && (item.lat === null || item.pin === 'none') && !data.spots.some((s) => s.itemId === item.id)
   const attach = async (): Promise<void> => {
     const done = await act('attachTickets', item.id)
     if (done?.value) say({ text: done.value === 1 ? 'Ticket attached.' : `${done.value} files attached.` })
@@ -211,7 +215,7 @@ function Details({ trip, item }: { trip: Trip; item: Item }) {
         {item.info && <p className="info">{item.info}</p>}
       </div>
       <dl className="facts-list">
-        {(item.place || item.endPlace) && <><dt>Place</dt><dd>{[item.place, item.endPlace].filter(Boolean).join(' to ')}</dd></>}
+        {(item.place || item.endPlace || unpinned) && <><dt>Place</dt><dd>{[item.place, item.endPlace].filter(Boolean).join(' to ')}{unpinned && <button className="link-button pin-it" onClick={() => go({ at: 'trip', id: trip.id, tab: 'map', pin: item.id })}>Pin on map</button>}</dd></>}
         {under !== null && <><dt>On the way</dt><dd className="num">{spell(under)}</dd></>}
         {item.category && <><dt>Category</dt><dd>{categoryLine(item.category, item.subcategory)}</dd></>}
         {item.reference && <><dt>Reference</dt><dd>{item.reference}</dd></>}

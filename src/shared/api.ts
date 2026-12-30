@@ -1,13 +1,14 @@
 import type { Point, SpotFields } from './spots'
 import type { Transport } from './transport'
 import type {
-  FoundPlace, ItemFields, Memories, MovedPlace, Path, PathMode, Photo, Placing, Removable, Result, Settings, Snapshot, StopFields, Trail, TripFields, UpdateState, ZoneGuess
+  FoundPlace, ItemFields, Memories, Path, PathMode, Photo, PlaceNights, Placing, Removable, Result, Settings, Snapshot, StopFields, Trail, TripFields, UpdateState, ZoneGuess
 } from './types'
 
 /** Everything the screens can ask the app to do. Each change is followed by a fresh snapshot. */
 export interface Actions {
   load(): Snapshot
-  addTrip(fields: TripFields): string
+  /** With several places, the nights in each are their first plan. */
+  addTrip(fields: TripFields, nights?: PlaceNights[]): string
   changeTrip(id: string, changes: Partial<TripFields>): void
   /** Changes a trip, and moves everything in it by this many days. */
   moveTrip(id: string, changes: Partial<TripFields>, days: number): void
@@ -41,8 +42,6 @@ export interface Actions {
   setPlace(tripId: string, name: string, at: Point): void
   /** Looks up where these places are and remembers it. Returns the ones to ask for again, because the search did not answer. */
   findPlaces(tripId: string, names: string[]): Promise<string[]>
-  /** Looks once more at places that an older version put on the map, and moves the ones that are not where their town is. */
-  recheckPlaces(tripId: string): Promise<MovedPlace[]>
   /** How a way lies on the map. Null when there is none. Fails without internet. */
   findPath(mode: PathMode, from: Point, to: Point): Promise<Path | null>
   /** Suggestions for a place to stay, while somebody is typing it. */
@@ -50,6 +49,8 @@ export interface Actions {
   /** Finds a place by name. What is in view comes first, then what is close to the given places of the trip. */
   searchPlaces(query: string, near: Point[], view: (Point & { zoom: number }) | null): Promise<FoundPlace[]>
   /** Suggestions for where transport leaves or arrives: towns, stations and airports. */
+  /** Where a flight leaves or lands. Null when nothing has that name. */
+  findStop(name: string): Promise<Point | null>
   suggestStops(query: string, near: Point | null): Promise<FoundPlace[]>
   /** The place that a Google Maps link is about. */
   openMapLink(text: string, near: Point[]): Promise<FoundPlace>

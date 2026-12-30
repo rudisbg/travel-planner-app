@@ -75,7 +75,7 @@ export function Recap({ trip }: { trip: Trip }) {
   return <>
     <Bar at="trip" title={onMap ? trip.name : 'Past trip'} dates={onMap ? rangeLabel(trip.startDate, trip.endDate) : undefined}
       about={<>{memories.who && <div>With {memories.who}</div>}{rating !== null && <div className="row"><Stars rating={rating} size={24} /><b>{plainNumber(rating, 1)} of 5</b></div>}</>}
-      actions={<button className="main-button row" onClick={() => go({ at: 'trip', id: trip.id, tab: 'memories' })}><Icon name="pen" size={20} />Edit trip</button>} />
+      actions={<button className="main-button row" onClick={() => go({ at: 'trip', id: trip.id, tab: 'memories' })}><Icon name="pen" size={20} />Edit memories</button>} />
     {!onMap && <div className="hero">
       <img src={coverUrl(trip.cover)} alt="" />
       <div>

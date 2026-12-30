@@ -11,6 +11,7 @@ import { Route } from '../map/marks'
 import { useFoundPlaces, useRoute } from '../map/use-route'
 import { OverviewNotes } from './Overview'
 import { Floating, type Note } from './Floating'
+import type { Lit } from '../parts/Side'
 import { useNarrow } from './use-narrow'
 
 type Corners = [[number, number], [number, number]]
@@ -33,14 +34,14 @@ function boxesAt(at: Tab | 'trips' | 'settings', trip: Trip | undefined): Area {
 const OUT_OF_TOWN = 15_000
 
 /** The map that fills the window behind every page of the Map look. */
-export function Backdrop({ trip, at, lit, covered }: { trip: Trip | undefined; at: Tab | 'trips' | 'settings'; lit: string | null; covered: number | null }) {
+export function Backdrop({ trip, at, lit, covered }: { trip: Trip | undefined; at: Tab | 'trips' | 'settings'; lit: Lit | null; covered: number | null }) {
   return trip ? <TripBackdrop key={trip.id} trip={trip} at={at} lit={lit} covered={covered} /> : <WorldBackdrop at={at} />
 }
 
-function TripBackdrop({ trip, at, lit, covered }: { trip: Trip; at: Tab | 'trips' | 'settings'; lit: string | null; covered: number | null }) {
+function TripBackdrop({ trip, at, lit, covered }: { trip: Trip; at: Tab | 'trips' | 'settings'; lit: Lit | null; covered: number | null }) {
   const { data } = useApp()
   const { distance } = data.settings
-  const { route, ways, ...found } = useRoute(trip)
+  const { route, ways, ...found } = useRoute(trip, lit?.away ? lit.part : null)
   // On the calendar, a plan in a town where nobody stays is a place of the trip as well.
   const passing = [...found.passing]
   if (at === 'calendar') for (const i of data.items) {
@@ -58,7 +59,7 @@ function TripBackdrop({ trip, at, lit, covered }: { trip: Trip; at: Tab | 'trips
   return (
     <MapView label="Route of the trip" className="backdrop" corners={cornersOf([...route, ...passing])} padding={20} remember={view} led unit={distance}>
       <Fit corners={cornersOf([...route, ...passing])} boxes={boxes} room={room} />
-      <Route route={past ? route.map((s) => ({ ...s, booked: true })) : route} passing={passing} ways={past ? ways.map((w) => ({ ...w, gap: false })) : ways} lit={ways.some((w) => w.key === lit && w.lines.length) ? lit : null} quiet={notes} />
+      <Route route={past ? route.map((s) => ({ ...s, booked: true })) : route} passing={passing} ways={past ? ways.map((w) => ({ ...w, gap: false })) : ways} lit={ways.find((w) => w.key === lit?.part && w.lines.length)?.key ?? null} quiet={notes} />
       {notes && <OverviewNotes trip={trip} free={boxes} />}
     </MapView>
   )

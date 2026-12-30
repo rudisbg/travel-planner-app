@@ -4,6 +4,7 @@ import { googleLinkIn, isShortLink, pastConsent, readGoogleLink } from '../share
 import { isStop, simple, townIn } from '../shared/names'
 import { metersBetween, type Point, type SpotType } from '../shared/spots'
 import type { FoundPlace, Kind, ZoneGuess } from '../shared/types'
+import { zoneNow } from '../shared/zones'
 import cityList from './cities.txt?raw'
 import { UserError } from './user-error'
 
@@ -72,7 +73,7 @@ const LATVIAN: [stem: string, code: string][] = []
 const country = (words: string): string | undefined => COUNTRIES.get(words)
   ?? LATVIAN.find(([stem]) => words.startsWith(stem) && words.length <= stem.length + 3 && /^[aeiou]/.test(words.slice(stem.length)))?.[1]
 const citiesCalled = (words: string): City[] => CITIES.get(OTHER_NAMES[words] ?? words) ?? []
-const zoneOf = (at: Point): string => tzLookup(at.lat, at.lon)
+const zoneOf = (at: Point): string => zoneNow(tzLookup(at.lat, at.lon))
 /** The name as it was written, for telling people what was found. */
 const capital = (s: string): string => s.replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase())
 

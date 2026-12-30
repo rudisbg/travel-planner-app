@@ -4,12 +4,16 @@ import { categoryOf, guessCategory } from '../../src/shared/categories'
 import { inWholes, summarise } from '../../src/shared/costs'
 import { googleLinkIn, isShortLink, readGoogleLink } from '../../src/shared/google-link'
 import { toCalendarFile } from '../../src/shared/ics'
+import { isZone } from '../../src/shared/dates'
 import { sameTown } from '../../src/shared/names'
 import { stretches } from '../../src/shared/places'
 import { newKind } from '../../src/shared/spots'
-import { NO_TRANSPORT, partsOf } from '../../src/shared/transport'
+import { moveNight, shareNights } from '../../src/shared/stays'
+import { legItem, NO_TRANSPORT, partsOf } from '../../src/shared/transport'
 import { minutesUnderway, planPins, spell, sureZones, zonesOf } from '../../src/shared/where'
-import { hopsOf } from '../../src/shared/hops'
+import { findZones, zoneText } from '../../src/shared/zones'
+import { transportProblems } from '../../src/shared/validate'
+import { homeHops, homeOf, hopsOf } from '../../src/shared/hops'
 import { item, trip } from './shared.test'
 
 const BLED = { lat: 46.369, lon: 14.114 }
@@ -129,6 +133,37 @@ describe('a change of train', () => {
   })
 })
 
+describe('a flight from or to home', () => {
+  const TURKU = { lat: 60.51, lon: 22.26 }, OSLO = { lat: 59.91, lon: 10.75 }, BERGEN = { lat: 60.39, lon: 5.32 }
+  const north = { ...trip, destinations: 'Bergen' }
+  const items = [
+    item({ kind: 'stay', title: 'Inn', place: 'Bergen', booked: true, startDate: trip.startDate, endDate: trip.endDate }),
+    item({ kind: 'flight', title: 'Flight there', booked: true, startDate: trip.startDate, place: 'Turku', endPlace: 'Oslo', ...TURKU, endLat: OSLO.lat, endLon: OSLO.lon }),
+    item({ kind: 'flight', title: 'Flight home', booked: true, startDate: trip.endDate, place: 'Bergen' })
+  ]
+  const [there, back] = partsOf(north, stretches(north, items, undefined), items, NO_TRANSPORT)
+  const places = [at('Bergen', BERGEN.lat, BERGEN.lon)]
+  it('knows home from itself or from another flight', () => {
+    expect(homeOf(there!, [])).toEqual({ name: 'Turku', at: TURKU })
+    expect(homeOf(back!, [])).toBeNull()
+    expect(homeOf(back!, [there!])).toEqual({ name: 'Turku', at: TURKU })
+  })
+  it('goes from home to where it lands, and all the way back', () => {
+    const home = { name: 'Turku', at: TURKU }
+    expect(homeHops(there!, home, BERGEN, places)).toEqual([{ from: 'Turku', to: 'Oslo', a: TURKU, b: OSLO, way: 'flight' }])
+    expect(homeHops(back!, home, BERGEN, places)).toMatchObject([{ from: 'Bergen', to: 'Turku', b: TURKU }])
+    const leg = { id: 'l', from: '', to: 'Bergen', day: trip.startDate, way: 'flight' as const, name: '', home: 'Turku', needs: true, startTime: null, endTime: null, later: 0, price: null, currency: 'EUR', basis: 'person' as const, company: '', link: '', note: '', rentalId: null, itemId: null }
+    const [picked] = partsOf(north, stretches(north, items.slice(0, 1), undefined), items.slice(0, 1), { ...NO_TRANSPORT, legs: [leg] })
+    expect(homeOf(picked!, [])).toEqual({ name: 'Turku', at: null })
+    expect(homeHops(picked!, home, BERGEN, places)).toMatchObject([{ a: TURKU, b: BERGEN, way: 'flight' }])
+    expect(legItem(picked!, leg)).toMatchObject({ title: 'Flight to Bergen', place: 'Turku', endPlace: 'Bergen' })
+    // One that was saved before there was a field for home is still fine.
+    expect(transportProblems({ ...NO_TRANSPORT, legs: [leg, { ...leg, home: undefined }] })).toEqual([])
+    const { home: _, ...older } = leg
+    expect(transportProblems({ ...NO_TRANSPORT, legs: [older] })).toEqual([])
+  })
+})
+
 describe('whole euros in the recap', () => {
   it('still add up to the total', () => {
     const costs = summarise({ people: 1 }, [['flight', 97.5], ['stay', 196.71], ['train', 40.15], ['activity', 131.95]].map(([kind, price]) => item({ kind: kind as 'flight', price: price as number, booked: true, startDate: '2027-06-12', endDate: kind === 'stay' ? '2027-06-13' : null })))
@@ -191,5 +226,33 @@ describe('searching for places', () => {
     const geo = new Geo(offline, offline)
     expect(await geo.fromLink('https://www.google.com/maps/place/Old+brewery/data=!3d52.1!4d4.5')).toMatchObject({ name: 'Old brewery', lat: 52.1, lon: 4.5, type: 'drinks', kind: 'Brewery' })
     await expect(geo.fromLink('https://maps.app.goo.gl/AbC')).rejects.toThrow('could not be opened')
+  })
+})
+
+describe('nights in each place', () => {
+  it('shares them out, and one more here is one less in the next', () => {
+    expect(shareNights(7, 3)).toEqual([3, 2, 2])
+    expect(shareNights(2, 3)).toEqual([1, 1, 0])
+    expect(moveNight([3, 2, 2], 0, 1)).toEqual([4, 1, 2])
+    expect(moveNight([5, 0, 2], 0, 1)).toEqual([6, 0, 1])
+    expect(moveNight([3, 2, 2], 2, 1)).toEqual([3, 1, 3])
+    expect(moveNight([3, 2, 2], 2, -1)).toEqual([3, 3, 1])
+    expect(moveNight([0, 7], 0, -1)).toEqual([0, 7])
+    expect(moveNight([7, 0], 0, 1)).toEqual([7, 0])
+  })
+})
+
+describe('time zones', () => {
+  it('have the names of today, with the same country first', () => {
+    expect(findZones('calcutta', 'Europe/Oslo').map((z) => z.zone)).toEqual(['Asia/Kolkata'])
+    expect(findZones('kolk', 'Europe/Oslo').map((z) => z.zone)).toEqual(['Asia/Kolkata'])
+    expect(findZones('kyiv', 'Europe/Oslo')).toHaveLength(1)
+    expect(findZones('', 'Europe/Oslo')[0]!.zone).toBe('Europe/Oslo')
+    expect(zoneText('America/New_York')).toBe('America/New York')
+    expect(findZones('', 'Europe/Oslo').every((z) => isZone(z.zone))).toBe(true)
+    if ('getTimeZones' in Intl.Locale.prototype) {
+      expect(findZones('india', 'Europe/Oslo').map((z) => z.zone)).toContain('Asia/Kolkata')
+      expect(findZones('', 'America/Chicago').slice(0, 20).every((z) => z.country === 'United States')).toBe(true)
+    }
   })
 })

@@ -156,9 +156,10 @@ describe('trip plan', () => {
       const changes = placings(items, what, d, behind === '' || behind === null ? behind : behind.id)
       return items.map((i) => ({ ...i, ...changes.find((c) => c.id === i.id) }))
     }
-    it('puts meals where they usually are, and the rest at the end', () => {
+    it('puts meals where they usually are, and the rest before the evening', () => {
       const items = [on('Dinner', null), on('Shopping', null), on('Museum', '10:00'), on('Fish market lunch', null), on('Boat tour', '13:00'), on('Breakfast', null), on('Late concert', '21:00')]
-      expect(order(items)).toEqual(['Breakfast', 'Museum', 'Fish market lunch', 'Boat tour', 'Dinner', 'Late concert', 'Shopping'])
+      expect(order(items)).toEqual(['Breakfast', 'Museum', 'Fish market lunch', 'Boat tour', 'Shopping', 'Dinner', 'Late concert'])
+      expect(order([on('Bar', '23:00'), on('Shopping', null), on('Museum', '17:30')])).toEqual(['Museum', 'Shopping', 'Bar'])
       expect(entriesOn(items, day)[0]!.time).toBeNull()
       expect(order([on('Breakfast', '11:30'), on('Museum', '10:00')])).toEqual(['Museum', 'Breakfast'])
     })
@@ -186,7 +187,7 @@ describe('trip plan', () => {
       const all = [museum, dinner, shops, walk]
       const at = (items: Item[], what: Item, near: string, d = day): Item[] => items.map((i) => ({ ...i, ...placings(items, what, d, null, near).find((c) => c.id === i.id) }))
       let items = at(all, shops, '09:15')
-      expect(order(items)).toEqual(['Shops', 'Museum', 'Dinner', 'Walk'])
+      expect(order(items)).toEqual(['Shops', 'Museum', 'Walk', 'Dinner'])
       expect(entriesOn(items, day)[0]).toMatchObject({ time: null, item: { startTime: null, near: '09:15' } })
       items = at(items, dinner, '08:00')
       expect(order(items)[0]).toBe('Dinner')

@@ -63,10 +63,18 @@ describe('cards next to their place on the map', () => {
   it('leaves a dot without a name in sight', () => {
     const at = { x: 500, y: 300 }
     for (const [x, y] of [[500, 270], [500, 330], [560, 300], [440, 300], [530, 280]] as const) {
-      const [spot] = placeNotes([at], [null], [name], area, -1, [{ x, y }])
+      const [spot] = placeNotes([at], [null], [name], area, -1, { bare: [{ x, y }] })
       const covers = x + 9 > spot!.x && x - 9 < spot!.x + name.w && y + 9 > spot!.y && y - 9 < spot!.y + name.h
       expect(covers, `the dot at ${x}, ${y}`).toBe(false)
     }
+  })
+  it('shows only the name rather than lie on another dot, and leaves the route in sight', () => {
+    const small = { left: 0, top: 0, right: 260, bottom: 220 }
+    expect(placeNotes([{ x: 60, y: 110 }, { x: 200, y: 110 }], [{ w: 240, h: 180 }, null], [name, name], small)[0]!.full).toBe(false)
+    // The line leaves to the right of the dot, so the card goes elsewhere.
+    const way = Array.from({ length: 40 }, (_, i) => ({ x: 500 + i * 10, y: 300 }))
+    const [spot] = placeNotes([{ x: 500, y: 300 }], [card], [name], area, -1, { way })
+    expect(way.filter((p) => p.x > spot!.x && p.x < spot!.x + card.w && p.y > spot!.y && p.y < spot!.y + card.h)).toEqual([])
   })
   it('has nothing to do without places', () => expect(placeNotes([], [], [], area)).toEqual([]))
 })

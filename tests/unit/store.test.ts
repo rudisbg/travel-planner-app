@@ -8,7 +8,8 @@ import { backUp, restoreBackup } from '../../src/main/backup'
 import { MIGRATIONS, Store } from '../../src/main/store'
 import { toCalendarFile } from '../../src/shared/ics'
 import { blankMemory, NO_MEMORIES } from '../../src/shared/memories'
-import type { Leg } from '../../src/shared/transport'
+import { addDays } from '../../src/shared/dates'
+import { NO_TRANSPORT, type Leg } from '../../src/shared/transport'
 import { coverage, optionsOf } from '../../src/shared/stays'
 import type { ItemFields, TripFields } from '../../src/shared/types'
 
@@ -426,20 +427,16 @@ describe('transport and memories', () => {
     const copy = backUp(store, root)
     expect(readFileSync(join(copy, 'photos', used), 'utf8')).toBe(used)
   })
-  it('knows which places an older version put on the map', () => {
+  it('keeps the places that an older version put on the map', () => {
     const trip = store.addTrip(TRIP)
     store.setPlace(trip.id, 'Bled', { lat: 46.4, lon: 14.1 })
-    expect(store.oldPlaces(trip.id)).toEqual([])
     store.close()
     const file = join(root, 'data', 'trips.db')
     const old = new DatabaseSync(file)
     old.exec('DROP TABLE transport; DROP TABLE memories; DROP TABLE paths; ALTER TABLE places DROP COLUMN source; ' + ['category', 'subcategory', 'lat', 'lon', 'endLat', 'endLon', 'pin', 'behind', 'near'].map((c) => `ALTER TABLE items DROP COLUMN ${c};`).join('') + ' PRAGMA user_version = 3')
     old.close()
     store = new Store(join(root, 'data'))
-    expect(store.oldPlaces(trip.id)).toMatchObject([{ name: 'Bled' }])
-    store.checkedPlace(trip.id, 'Bled')
-    expect(store.oldPlaces(trip.id)).toEqual([])
-    expect(store.places()).toHaveLength(1)
+    expect(store.places()).toMatchObject([{ name: 'Bled' }])
   })
 })
 
@@ -598,4 +595,71 @@ describe('AI folder', () => {
     ai.write()
     expect(copies()).toEqual([])
   })
+})
+
+describe('cleaning up at the start', () => {
+  const later = (days: number) => new Date(Date.now() + days * 86_400_000)
+  const rows = (table: string) => { const db = new DatabaseSync(join(root, 'data', 'trips.db'), { readOnly: true }); try { return (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n } finally { db.close() } }
+
+  it('deletes what was removed more than 30 days ago, and nothing else', () => {
+    const trip = store.addTrip(TRIP), gone = store.addTrip({ ...TRIP, name: 'Old idea' })
+    store.setPlace(gone.id, 'Bled', { lat: 46.4, lon: 14.1 })
+    store.addItem(gone.id, { title: 'Castle' })
+    store.addSpot(gone.id, { name: 'Lake', type: 'nature', kind: 'Other', note: '', link: '', lat: 46.4, lon: 14.1 })
+    const [museum, shops, walk] = ['Museum', 'Shops', 'Walk'].map((title) => store.addItem(trip.id, { title, startDate: TRIP.startDate }))
+    store.placeItems([{ id: walk!.id, startDate: TRIP.startDate, endDate: null, behind: shops!.id, near: null }, { id: shops!.id, startDate: TRIP.startDate, endDate: null, behind: museum!.id, near: null }])
+    const ticket = join(root, 'ticket.pdf')
+    writeFileSync(ticket, 'x')
+    store.addTicket(shops!.id, ticket, 'ticket.pdf')
+    const plan = store.plans().find((p) => p.tripId === trip.id)!.id
+    const stop = store.addStop(plan, { place: 'Bled', startDate: TRIP.startDate, endDate: TRIP.endDate, lodging: 'room' })
+    const [idea, booked] = [store.addOption(stop, { title: 'Loft' }), store.addOption(stop, { title: 'Hotel' })]
+    store.changeItem(booked.id, { booked: true })
+    store.removeStop(stop)
+    store.removeItem(shops!.id)
+    store.removeTrip(gone.id)
+
+    store.clearOld(later(29))
+    expect([rows('trips'), rows('items'), rows('stops')]).toEqual([2, 6, 1])
+    store.clearOld(later(31))
+    store.sweepFiles()
+    expect([rows('trips'), rows('items'), rows('stops'), rows('spots'), rows('places'), rows('plans'), rows('tickets')]).toEqual([1, 3, 0, 0, 0, 1, 0])
+    expect(readdirSync(join(store.folder, 'tickets'))).toEqual([])
+    expect(store.items().map((i) => i.title).sort()).toEqual(['Hotel', 'Museum', 'Walk'])
+    expect(store.items().find((i) => i.id === walk!.id)!.behind).toBe(museum!.id)
+    expect(store.items().some((i) => i.id === idea.id)).toBe(false)
+    // The booked stay can still be taken out of the calendar, and finds a stop to be compared in.
+    store.changeItem(booked.id, { booked: false })
+    expect(store.plans()[0]!.stops).toHaveLength(1)
+  })
+
+  it('keeps what the transport tab can still bring back', () => {
+    const trip = store.addTrip(TRIP)
+    const leg = { id: 'leg1', from: 'Bled', to: 'Bohinj', day: TRIP.startDate, way: 'bus' as const, name: '', needs: true, startTime: null, endTime: null, later: 0, price: null, currency: 'EUR', basis: 'person' as const, company: '', link: '', note: '', rentalId: null, itemId: null }
+    store.saveTransport(trip.id, { ...NO_TRANSPORT, legs: [leg] })
+    const id = store.bookTransport(trip.id, 'leg1', { kind: 'bus', title: 'Bus', startDate: TRIP.startDate })
+    store.unbookTransport(trip.id, 'leg1')
+    store.clearOld(later(400))
+    expect(store.bookTransport(trip.id, 'leg1', { kind: 'bus', title: 'Bus', startDate: TRIP.startDate })).toBe(id)
+  })
+
+  it('keeps the last three safety copies and leaves other files alone', () => {
+    for (const [sub, names] of [
+      ['before-update', ['trips 2026-01-01T10-00-00-000Z v3.db', 'trips 2026-02-01T10-00-00-000Z v4.db', 'trips 2026-03-01T10-00-00-000Z v5.db', 'trips 2026-04-01T10-00-00-000Z v6.db', 'my own copy.db']],
+      ['before-restore', ['Travel planner backup 2026-01-01 100000', 'Travel planner backup 2026-01-01 100001', 'Travel planner backup 2026-05-01 090000', 'Travel planner backup 2026-05-02 090000']]
+    ] as const) {
+      for (const name of names) mkdirSync(join(store.folder, sub, name), { recursive: true })
+      store.clearOld()
+      expect(readdirSync(join(store.folder, sub)).sort()).toEqual([...names].filter((n) => n !== names[0]).sort())
+    }
+  })
+})
+
+it('starts a trip with the nights in each place', () => {
+  const trip = store.addTrip({ ...TRIP, destinations: 'Bled, Piran, Bohinj' }, undefined, [{ place: 'Bled', nights: 2 }, { place: 'Piran', nights: 0 }, { place: 'Bohinj', nights: 1 }])
+  const [plan] = store.plans()
+  expect(plan!.stops.map((s) => [s.place, s.startDate, s.endDate])).toEqual([['Bled', TRIP.startDate, addDays(TRIP.startDate, 2)], ['Bohinj', addDays(TRIP.startDate, 2), addDays(TRIP.startDate, 3)]])
+  expect(store.plans().every((p) => p.tripId === trip.id)).toBe(true)
+  expect(() => store.addTrip(TRIP, undefined, [{ place: 'Bled', nights: 99 }])).toThrow(/more nights/)
+  expect(store.trips()).toHaveLength(1)
 })

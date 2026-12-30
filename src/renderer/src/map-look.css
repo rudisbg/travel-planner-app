@@ -53,6 +53,8 @@
 .floating .note-name { min-height: 32px; padding: 3px 12px; border: 0; border-radius: var(--button-round); background: var(--card); color: var(--text); box-shadow: var(--soft-shadow); font-weight: 700; text-align: left; line-height: 1.25; }
 .floating .note-name:hover { background: var(--plain); }
 .map-look .past-trip b { z-index: 1; color: var(--text-soft); }
+/* Its name is on top of the other dots. */
+.map-look .maplibregl-marker:has(.past-trip:is(:hover, :focus-visible)) { z-index: 4 !important; }
 .map-look .place { padding: 0; gap: 8px; }
 .map-look .place h2 { font-size: 20px; }
 .map-look .place .dates { font-size: 14px; font-weight: 500; }

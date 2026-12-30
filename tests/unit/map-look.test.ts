@@ -60,6 +60,14 @@ describe('cards next to their place on the map', () => {
     expect(placed.some((p) => !p.full)).toBe(true)
     expect(placed[6]!.full).toBe(true)
   })
+  it('leaves a dot without a name in sight', () => {
+    const at = { x: 500, y: 300 }
+    for (const [x, y] of [[500, 270], [500, 330], [560, 300], [440, 300], [530, 280]] as const) {
+      const [spot] = placeNotes([at], [null], [name], area, -1, [{ x, y }])
+      const covers = x + 9 > spot!.x && x - 9 < spot!.x + name.w && y + 9 > spot!.y && y - 9 < spot!.y + name.h
+      expect(covers, `the dot at ${x}, ${y}`).toBe(false)
+    }
+  })
   it('has nothing to do without places', () => expect(placeNotes([], [], [], area)).toEqual([]))
 })
 

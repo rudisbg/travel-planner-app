@@ -82,7 +82,7 @@ function WorldBackdrop({ at }: { at: Tab | 'trips' | 'settings' }) {
     <MapView label="All trips" className="backdrop" corners={corners} padding={60} remember="all trips" led unit={data.settings.distance}>
       <Fit corners={corners} boxes={boxes} room={{ left: 90, top: 50, right: 90, bottom: 50 }} closest={6} />
       {at === 'trips' && !narrow && <>
-        <Floating free={boxes} notes={spots.filter((s) => !over(s.trip)).map(({ trip, at }): Note => ({
+        <Floating free={boxes} bare={spots.filter((s) => over(s.trip)).map((s) => s.at)} notes={spots.filter((s) => !over(s.trip)).map(({ trip, at }): Note => ({
           key: trip.id, at, name: nameOf(trip), className: 'trip-name', onName: () => open(trip)
         }))} />
         {/* Trips that are over would fill the map with names in the end, so theirs only shows under the mouse. */}
@@ -95,7 +95,8 @@ function WorldBackdrop({ at }: { at: Tab | 'trips' | 'settings' }) {
 function PastDot({ at, name, onOpen }: { at: Point; name: string; onOpen: () => void }) {
   const [named, setNamed] = useState(false)
   return (
-    <Mark at={at} front={named}>
+    // On top of the dot of a trip still to come, because that one has its name next to it to click on.
+    <Mark at={at} front>
       <button className="stop-dot past-trip" aria-label={name} onClick={onOpen} onMouseEnter={() => setNamed(true)} onMouseLeave={() => setNamed(false)} onFocus={() => setNamed(true)} onBlur={() => setNamed(false)}><i />{named && <b>{name}</b>}</button>
     </Mark>
   )

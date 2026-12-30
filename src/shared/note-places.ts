@@ -18,13 +18,14 @@ function spotsAround({ x, y }: Dot, { w, h }: Size, area: Area): Dot[] {
   return out.map((s) => ({ x: Math.max(area.left, Math.min(s.x, area.right - w)), y: Math.max(area.top, Math.min(s.y, area.bottom - h)) }))
 }
 
-function settle(dots: Dot[], sizes: Size[], area: Area): (Dot & Size)[] {
+function settle(dots: Dot[], sizes: Size[], area: Area, bare: Dot[]): (Dot & Size)[] {
   const around = dots.map((d, i) => spotsAround(d, sizes[i]!, area))
   const boxes: ((Dot & Size) | null)[] = dots.map(() => null)
   const cost = (i: number, box: Dot & Size): number => {
     let sum = 0
     boxes.forEach((b, j) => { if (b && j !== i) sum += overlap({ x: box.x - 5, y: box.y - 5, w: box.w + 10, h: box.h + 10 }, b) })
     for (const d of dots) sum += overlap(box, { x: d.x - 12, y: d.y - 12, w: 24, h: 24 }) * 4
+    for (const d of bare) sum += overlap(box, { x: d.x - 12, y: d.y - 12, w: 24, h: 24 }) * 12
     const d = dots[i]!
     const away = Math.hypot(d.x - Math.max(box.x, Math.min(d.x, box.x + box.w)), d.y - Math.max(box.y, Math.min(d.y, box.y + box.h)))
     return sum + away * 3
@@ -39,11 +40,12 @@ function settle(dots: Dot[], sizes: Size[], area: Area): (Dot & Size)[] {
   return boxes as (Dot & Size)[]
 }
 
-/** When there is no room for all, the ones that are most in the way show only their name. The one that is kept always shows all. */
-export function placeNotes(dots: Dot[], cards: (Size | null)[], names: Size[], area: Area, keep = -1): Placed[] {
+/** When there is no room for all, the ones that are most in the way show only their name. The one that is kept always shows all.
+    Bare dots have no name of their own next to them, so nothing should lie on top of them. */
+export function placeNotes(dots: Dot[], cards: (Size | null)[], names: Size[], area: Area, keep = -1, bare: Dot[] = []): Placed[] {
   const full = cards.map((c) => c !== null)
   for (;;) {
-    const boxes = settle(dots, cards.map((c, i) => (full[i] ? c! : names[i]!)), area)
+    const boxes = settle(dots, cards.map((c, i) => (full[i] ? c! : names[i]!)), area, bare)
     const crowded = boxes.map((a, i) => (full[i] && i !== keep ? boxes.reduce((sum, b, j) => sum + (i === j ? 0 : overlap(a, b)), 0) : 0))
     const worst = crowded.indexOf(Math.max(...crowded))
     if (!dots.length || crowded[worst]! < 80) return boxes.map((b, i) => ({ x: b.x, y: b.y, full: full[i]! }))

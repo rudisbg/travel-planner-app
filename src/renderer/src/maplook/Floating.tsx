@@ -14,12 +14,12 @@ export interface Note {
 }
 
 /** Cards that lie next to their place on the map and move along with it. Where it gets crowded some show only their name. */
-export function Floating({ notes, free }: { notes: Note[]; free: Area }) {
+export function Floating({ notes, free, bare = [] }: { notes: Note[]; free: Area; bare?: Point[] }) {
   const map = useMap()
   const box = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState<string | null>(null)
-  const now = useRef({ notes, free, open })
-  now.current = { notes, free, open }
+  const now = useRef({ notes, free, open, bare })
+  now.current = { notes, free, open, bare }
   const sizes = useRef<{ card: { w: number; h: number } | null; name: { w: number; h: number } }[]>([])
   const away = useRef<{ x: number; y: number }[]>([])
   const elements = (): HTMLElement[] => [...box.current!.children] as HTMLElement[]
@@ -34,12 +34,12 @@ export function Floating({ notes, free }: { notes: Note[]; free: Area }) {
     })
   }, [map])
   const settle = useCallback(() => {
-    const { notes, free, open } = now.current
+    const { notes, free, open, bare } = now.current
     const { clientWidth: w, clientHeight: h } = map.getContainer()
     const dots = notes.map((n) => map.project([n.at.lon, n.at.lat]))
     const seen = dots.flatMap((d, i) => (d.x >= 0 && d.y >= 0 && d.x <= w && d.y <= h ? [i] : []))
     const spots = placeNotes(seen.map((i) => dots[i]!), seen.map((i) => sizes.current[i]!.card), seen.map((i) => sizes.current[i]!.name),
-      { left: free.left, top: free.top, right: w - free.right, bottom: h - free.bottom }, seen.findIndex((i) => notes[i]!.key === open))
+      { left: free.left, top: free.top, right: w - free.right, bottom: h - free.bottom }, seen.findIndex((i) => notes[i]!.key === open), bare.map((p) => map.project([p.lon, p.lat])))
     away.current = []
     seen.forEach((i, n) => {
       away.current[i] = { x: spots[n]!.x - dots[i]!.x, y: spots[n]!.y - dots[i]!.y }

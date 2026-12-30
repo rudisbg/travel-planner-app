@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 const STAR = 'M12 2.8L14.9 8.9L21.5 9.7L16.6 14.3L17.9 20.9L12 17.6L6.1 20.9L7.4 14.3L2.5 9.7L9.1 8.9Z'
 const HALF = 'M12 2.8V17.6L6.1 20.9L7.4 14.3L2.5 9.7L9.1 8.9Z'
 
@@ -12,11 +14,20 @@ export const Stars = ({ rating, size = 24 }: { rating: number; size?: number }) 
   </span>
 )
 
-/** A rating to give. A click on the last star takes the rating back. */
-export const Rate = ({ label, rating, onRate }: { label: string; rating: number; onRate: (rating: number) => void }) => (
-  <div className="stars rate" role="group" aria-label={label}>
-    {[1, 2, 3, 4, 5].map((n) => (
-      <button key={n} type="button" aria-label={n === 1 ? '1 star' : `${n} stars`} aria-pressed={n === rating} onClick={() => onRate(n === rating ? 0 : n)}><Star size={28} fill={n <= rating ? 'full' : 'empty'} /></button>
-    ))}
-  </div>
-)
+const inWords = (n: number): string => (n === 0.5 ? 'half a star' : n === 1 ? '1 star' : `${n} stars`)
+
+/** A rating to give. The left half of a star is half of it. A click on the rating it has takes it back. */
+export function Rate({ label, rating, onRate }: { label: string; rating: number; onRate: (rating: number) => void }) {
+  const [over, setOver] = useState<number | null>(null)
+  const shown = over ?? rating
+  return (
+    <div className="stars rate" role="group" aria-label={label} onMouseLeave={() => setOver(null)}>
+      {[1, 2, 3, 4, 5].map((star) => (
+        <span key={star}>
+          <Star size={30} fill={shown >= star ? 'full' : shown >= star - 0.5 ? 'half' : 'empty'} />
+          {[star - 0.5, star].map((n) => <button key={n} type="button" aria-label={inWords(n)} title={inWords(n)} aria-pressed={n === rating} onMouseEnter={() => setOver(n)} onClick={() => { setOver(null); onRate(n === rating ? 0 : n) }} />)}
+        </span>
+      ))}
+    </div>
+  )
+}

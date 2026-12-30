@@ -629,3 +629,11 @@ copies are under the same licence as the original.
     WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
     ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
     OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+## libheif and libde265
+
+Opens HEIC photos from an iPhone, on the computer itself. [libheif](https://github.com/strukturag/libheif) and
+[libde265](https://github.com/strukturag/libde265) are © Dirk Farin and struktur AG, under the GNU Lesser General Public
+License 3. The app uses them unchanged, in the build of [libheif-js 1.23.7](https://github.com/catdad-experiments/libheif-js),
+as a file of its own. With the source code of this app and `npm run build` they can be replaced by another version.
+Both licences are in `libheif.txt` in this folder.

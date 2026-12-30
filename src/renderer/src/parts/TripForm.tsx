@@ -8,7 +8,7 @@ import { PRESET_COVERS, coverUrl, useApp } from '../app-context'
 import { DateField, Dialog, Field, ZoneSelect } from './controls'
 import { plain } from './ItemForm'
 import { PlaceField } from './PlaceField'
-import { shrink } from './shrink'
+import { PHOTOS, shrink } from './shrink'
 import { useOnce } from './use-once'
 
 export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => void }) {
@@ -87,7 +87,7 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
       setCover(url)
       setError('')
     } catch {
-      setError('That photo could not be read. Try a JPG or PNG.')
+      setError('That photo could not be read.')
     }
   }
 
@@ -139,7 +139,7 @@ export function TripForm({ trip, onClose }: { trip: Trip | null; onClose: () => 
           ))}
         </div>
         <button type="button" className="link-button" style={{ marginTop: 8 }} onClick={() => file.current?.click()}>Use your own photo</button>
-        <input ref={file} type="file" accept="image/*" hidden onChange={(e) => { void useOwnPhoto(e.target.files?.[0]); e.target.value = '' }} />
+        <input ref={file} type="file" accept={PHOTOS} hidden onChange={(e) => { void useOwnPhoto(e.target.files?.[0]); e.target.value = '' }} />
       </div>}
     </Dialog>
   )

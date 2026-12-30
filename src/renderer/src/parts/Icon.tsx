@@ -22,6 +22,7 @@ const PATHS = {
   grow: 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
   pen: 'M4 20l1-4.500L16 4.500l3.5 3.500L8.5 19zM13.5 7l3.5 3.5',
   cross: 'M6 6l12 12M18 6 6 18',
+  frame: 'M7 3v14h14M3 7h14v14',
   gap: 'M12 7v6M12 16.500h.01M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z'
 }
 export type IconName = keyof typeof PATHS
